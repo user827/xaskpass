@@ -1141,6 +1141,13 @@ impl Dialog {
         Ok(())
     }
 
+    pub fn handle_leave(&mut self, xcontext: &XContext) -> Result<()> {
+        for b in &mut self.buttons {
+            b.set_hover(false);
+        }
+        self.indicator.set_hover(false, xcontext)
+    }
+
     pub fn cairo_context_changed(&mut self, cr: &cairo::Context) {
         for l in &mut self.labels {
             l.cairo_context_changed(cr);

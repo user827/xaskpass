@@ -297,6 +297,7 @@ async fn run_xcontext(
                     | xproto::EventMask::BUTTON_PRESS
                     | xproto::EventMask::BUTTON_RELEASE
                     | xproto::EventMask::POINTER_MOTION
+                    | xproto::EventMask::LEAVE_WINDOW
                     | xproto::EventMask::FOCUS_CHANGE,
             )
             .background_pixmap(xproto::PixmapEnum::NONE)

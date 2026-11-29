@@ -457,6 +457,10 @@ impl<'a> XContext<'a> {
                     trace!("not same screen");
                 }
             }
+            // No motion tells that the pointer is not over anything in the dialog anymore.
+            Event::LeaveNotify(..) => {
+                dialog.handle_leave(self)?;
+            }
             // both events have the same structure
             Event::ButtonPress(bp) | Event::ButtonRelease(bp) => {
                 let isrelease = matches!(event, Event::ButtonRelease(_));
