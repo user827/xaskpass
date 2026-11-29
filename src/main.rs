@@ -629,7 +629,8 @@ fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) ->
             ret = run_xcontext(config, opts, startup_time) => {
                 match ret? {
                     Some(pass) => {
-                        pass.write_stdout().unwrap();
+                        // The reader can be gone already.
+                        pass.write_stdout().context("writing the passphrase")?;
                         mainret = 0;
                     }
                     None => {
