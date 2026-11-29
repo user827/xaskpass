@@ -1189,7 +1189,7 @@ impl Strings {
 
         cr.restore().unwrap();
 
-        if self.has_focus && self.cursor_visible {
+        if self.cursor_shown() {
             self.blink(cr);
         }
 
@@ -1215,7 +1215,10 @@ impl Strings {
 
     // TODO
     pub fn repaint(&self, cr: &cairo::Context, background: &super::Pattern) {
-        if self.dirty {
+        // The cursor can be painted over the indicator, but it goes away only by painting the
+        // indicator again. That needs the old one cleared first, or everything which is not
+        // opaque gets painted over itself.
+        if self.dirty || (self.dirty_blink && !self.cursor_shown()) {
             trace!("indicator dirty");
             self.clear(cr, background);
             self.paint(cr);
@@ -1223,6 +1226,10 @@ impl Strings {
             trace!("dirty blink");
             self.blink(cr);
         }
+    }
+
+    fn cursor_shown(&self) -> bool {
+        self.has_focus && self.cursor_visible
     }
 
     // return is_inside
@@ -1285,8 +1292,9 @@ impl Strings {
         self.dirty = true;
     }
 
+    /// Paints the cursor when it is shown.
     fn blink(&self, cr: &cairo::Context) {
-        if self.has_focus && self.cursor_visible {
+        if self.cursor_shown() {
             let pos = if self.show_plain || self.content.use_cursor() {
                 let pos = self.layout.cursor_pos(self.cursor_bytes(self.cursor));
                 (pos.0.x(), pos.1.x())
@@ -1320,8 +1328,6 @@ impl Strings {
                     0.5,
                 );
             }
-        } else {
-            self.paint(cr);
         }
     }
 }
