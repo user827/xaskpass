@@ -75,7 +75,8 @@ file](xaskpass.default.toml).
 ## Development
 
 You can create directory `pregen` to speed up `build.rs` by letting it save the
-generated bindings there.
+generated bindings there. They are then not generated again when the headers
+they are made from change, only after the files are removed.
 
 ## License
 

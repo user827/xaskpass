@@ -66,11 +66,14 @@ fn main() {
     );
 
     println!("cargo:rerun-if-env-changed=XASKPASS_BUILDDIR");
-    let out_path = match std::env::var_os("XASKPASS_BUILDDIR") {
-        Some(path) => std::fs::canonicalize(path).unwrap(),
+    // A directory given for the output keeps the bindings: they are generated only when they are
+    // missing. The ones in the directory of cargo are generated again whenever cargo sees that
+    // a header has changed.
+    let (out_path, keep_bindings) = match std::env::var_os("XASKPASS_BUILDDIR") {
+        Some(path) => (std::fs::canonicalize(path).unwrap(), true),
         None => match std::fs::canonicalize("pregen") {
-            Err(_) => PathBuf::from(std::env::var_os("OUT_DIR").unwrap()),
-            Ok(path) => path,
+            Err(_) => (PathBuf::from(std::env::var_os("OUT_DIR").unwrap()), false),
+            Ok(path) => (path, true),
         },
     };
 
@@ -120,11 +123,16 @@ fn main() {
 
         for (header, out, whitelist) in headers {
             let out = out_path.join(out);
-            if out.exists() {
-                continue;
+            if keep_bindings {
+                // Removing the file is how it gets generated again.
+                println!("cargo:rerun-if-changed={}", out.display());
+                if out.exists() {
+                    continue;
+                }
             }
+            // The output must not be watched when it is written on every run: it would always
+            // be newer than the run cargo compares it with.
             println!("cargo:rerun-if-changed={}", header);
-            println!("cargo:rerun-if-changed={}", out.display());
 
             let mut bindgen = bindgen::Builder::default()
                 .header(*header)
