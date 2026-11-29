@@ -638,6 +638,15 @@ fn run() -> i32 {
 }
 
 fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) -> Result<i32> {
+    // A core dump would write the passphrase on the disk, and an abort by a panic makes one.
+    // This also keeps the other processes of the user from reading the memory.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } != 0 {
+        debug!(
+            "could not disable core dumps: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+
     if opts.gen_config {
         let cfg = config::Config::default();
         config::Loader::print(&cfg)?;
