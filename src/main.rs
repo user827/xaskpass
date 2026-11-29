@@ -32,8 +32,8 @@ mod event;
 mod keyboard;
 mod secret;
 
+use dialog::{Answer, Prompt};
 use errors::{Context as _, Result};
-use secret::Passphrase;
 
 pub const CLASS: &str = "SshAskpass";
 pub const NAME: &str = crate_name!();
@@ -200,7 +200,10 @@ async fn run_xcontext(
     config: config::Config,
     opts: Opts,
     startup_time: Instant,
-) -> Result<Option<Passphrase>> {
+) -> Result<Option<Answer>> {
+    let prompt = Prompt::from_hint(std::env::var_os(Prompt::ENV).as_deref());
+    debug!("prompt: {prompt:?}");
+
     let (conn, screen_num) = XCBConnection::connect(None).context("X11 connect")?;
     // SAFETY: the connection owns its file descriptor and keeps it open and unchanged for as
     // long as it lives, and `xfd` owns the connection until both are dropped together.
@@ -259,6 +262,7 @@ async fn run_xcontext(
         // TODO should be private
         &backbuffer.cr,
         opts.label.as_deref(),
+        prompt,
         opts.debug,
     )?;
     let (window_width, window_height) = dialog.window_size(&backbuffer.cr);
@@ -492,7 +496,9 @@ async fn run_xcontext(
         atoms,
         width: window_width,
         height: window_height,
-        grab_keyboard: config.grab_keyboard,
+        // Only a passphrase is worth keeping from the other windows. Grabbing would also make
+        // a key typed elsewhere answer a question.
+        grab_keyboard: config.grab_keyboard && prompt == Prompt::Entry,
         startup_time,
         input_cursor,
         compositor_atom,
@@ -555,6 +561,14 @@ fn run() -> i32 {
     for d in cfg_loader.xdg_dirs.get_config_dirs() {
         write!(help, ",\n              {}/{}.toml", d.display(), NAME).expect("write");
     }
+    write!(
+        help,
+        "\n\nENVIRONMENT:\n    {}: 'confirm' to ask only yes or no,\n    {:width$}  'none' to only show the label",
+        Prompt::ENV,
+        "",
+        width = Prompt::ENV.len(),
+    )
+    .expect("write");
     let app = Command::new(NAME).after_help(help);
     let app = Opts::augment_args(app);
     let opts = Opts::from_arg_matches(&app.get_matches()).expect("from_arg_matches");
@@ -628,9 +642,13 @@ fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) ->
             }
             ret = run_xcontext(config, opts, startup_time) => {
                 match ret? {
-                    Some(pass) => {
+                    Some(Answer::Passphrase(pass)) => {
                         // The reader can be gone already.
                         pass.write_stdout().context("writing the passphrase")?;
+                        mainret = 0;
+                    }
+                    Some(Answer::Confirmed) => {
+                        debug!("confirmed");
                         mainret = 0;
                     }
                     None => {

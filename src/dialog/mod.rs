@@ -35,6 +35,37 @@ pub enum Action {
     PlainText,
 }
 
+/// What the dialog is for. OpenSSH tells it with `SSH_ASKPASS_PROMPT`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    /// A passphrase is typed in.
+    Entry,
+    /// The label is a question which is answered with yes or no.
+    Confirm,
+    /// The label is a notification and nothing is asked.
+    Notify,
+}
+
+impl Prompt {
+    pub const ENV: &'static str = "SSH_ASKPASS_PROMPT";
+
+    /// An unknown hint asks for a passphrase like no hint does.
+    pub fn from_hint(hint: Option<&OsStr>) -> Self {
+        match hint.and_then(OsStr::to_str) {
+            Some(hint) if hint.eq_ignore_ascii_case("confirm") => Self::Confirm,
+            Some(hint) if hint.eq_ignore_ascii_case("none") => Self::Notify,
+            _ => Self::Entry,
+        }
+    }
+}
+
+/// What the user gave when the dialog was not cancelled.
+pub enum Answer {
+    Passphrase(Passphrase),
+    /// Yes to a question.
+    Confirmed,
+}
+
 pub struct Components {
     clipboard_config: Option<config::ClipboardButton>,
     plaintext_config: Option<config::TextButton>,
@@ -807,7 +838,9 @@ pub struct Dialog {
     background_original: Rgba,
     buttons: Vec<Button>,
     labels: Vec<Label>,
-    pub indicator: Indicator,
+    /// Only a passphrase prompt has one.
+    indicator: Option<Indicator>,
+    prompt: Prompt,
     width: f64,
     height: f64,
     mouse_middle_pressed: bool,
@@ -827,6 +860,7 @@ impl Dialog {
         config: config::Dialog,
         cr: &cairo::Context,
         label: Option<&str>,
+        prompt: Prompt,
         debug: bool,
     ) -> Result<Self> {
         if let Some(font_file) = config.font_file {
@@ -900,51 +934,58 @@ impl Dialog {
         label_layout.set_alignment(config.alignment.into());
         let label = Label::TextLabel(TextLabel::new(config.foreground.into(), label_layout));
 
-        let ok_layout = pango::Layout::new(&pango_context);
-        let cancel_layout = pango::Layout::new(&pango_context);
-
-        ok_layout.set_text(&config.ok_button.label);
-        let ok_label = Label::TextLabel(TextLabel::new(
-            config.ok_button.foreground.into(),
-            ok_layout,
-        ));
-        cancel_layout.set_text(&config.cancel_button.label);
-        let cancel_label = Label::TextLabel(TextLabel::new(
-            config.cancel_button.foreground.into(),
-            cancel_layout,
-        ));
-
-        let mut ok_button = Button::new(config.ok_button.button, ok_label, text_height);
-        let mut cancel_button = Button::new(config.cancel_button.button, cancel_label, text_height);
-        balance_button_extents(&mut ok_button, &mut cancel_button);
-
-        let mut indicator = match config.indicator.indicator_type {
-            IndicatorType::Strings { strings } => {
-                let indicator_layout = pango::Layout::new(&pango_context);
-                Indicator::Strings(indicator::Strings::new(
-                    config.indicator.common,
-                    strings,
-                    indicator_layout,
-                    text_height,
-                ))
-            }
-            IndicatorType::Classic { classic } => Indicator::Classic(indicator::Classic::new(
-                config.indicator.common,
-                classic,
-                text_height,
-            )),
-            IndicatorType::Circle { circle } => Indicator::Circle(indicator::Circle::new(
-                config.indicator.common,
-                circle,
-                text_height,
-            )),
+        let text_button = |button: config::TextButton, text: &str| {
+            let layout = pango::Layout::new(&pango_context);
+            layout.set_text(text);
+            let label = Label::TextLabel(TextLabel::new(button.foreground.into(), layout));
+            Button::new(button.button, label, text_height)
         };
+        // The buttons look the same whatever they are for.
+        let (ok_text, cancel_text) = match prompt {
+            Prompt::Entry => (
+                Some(config.ok_button.label.as_str()),
+                config.cancel_button.label.as_str(),
+            ),
+            Prompt::Confirm => (Some(config.yes_label.as_str()), config.no_label.as_str()),
+            // There is nothing to accept.
+            Prompt::Notify => (None, config.close_label.as_str()),
+        };
+        let mut cancel_button = text_button(config.cancel_button.clone(), cancel_text);
+        let mut buttons = Vec::with_capacity(4);
+        if let Some(ok_text) = ok_text {
+            let mut ok_button = text_button(config.ok_button.clone(), ok_text);
+            balance_button_extents(&mut ok_button, &mut cancel_button);
+            buttons.push(ok_button);
+        }
+        buttons.push(cancel_button);
+
+        let mut indicator =
+            if prompt == Prompt::Entry {
+                Some(match config.indicator.indicator_type {
+                    IndicatorType::Strings { strings } => {
+                        let indicator_layout = pango::Layout::new(&pango_context);
+                        Indicator::Strings(indicator::Strings::new(
+                            config.indicator.common,
+                            strings,
+                            indicator_layout,
+                            text_height,
+                        ))
+                    }
+                    IndicatorType::Classic { classic } => Indicator::Classic(
+                        indicator::Classic::new(config.indicator.common, classic, text_height),
+                    ),
+                    IndicatorType::Circle { circle } => Indicator::Circle(indicator::Circle::new(
+                        config.indicator.common,
+                        circle,
+                        text_height,
+                    )),
+                })
+            } else {
+                None
+            };
 
         let mut labels = Vec::with_capacity(2);
         labels.push(label);
-        let mut buttons = Vec::with_capacity(3);
-        buttons.push(ok_button);
-        buttons.push(cancel_button);
         let mut components = Components {
             plaintext_config: Some(config.plaintext_button),
             clipboard_config: Some(config.clipboard_button),
@@ -961,11 +1002,11 @@ impl Dialog {
             config.layout_opts.horizontal_spacing(text_height),
             config.layout_opts.vertical_spacing(text_height)
         );
-        let (width, height) = config.layout_opts.layout.get_fn()(
-            &config.layout_opts,
-            &mut components,
-            &mut indicator,
-        );
+        let (width, height) = if let Some(indicator) = &mut indicator {
+            config.layout_opts.layout.get_fn()(&config.layout_opts, &mut components, indicator)
+        } else {
+            layout::message(&config.layout_opts, &mut components)
+        };
 
         let mut buttons = components.buttons;
 
@@ -973,9 +1014,16 @@ impl Dialog {
             b.calc_label_position();
         }
 
-        debug!("input timeout: {:?}", config.input_timeout);
+        // A notification is there until the one who showed it takes it away.
+        let input_timeout = if prompt == Prompt::Notify {
+            None
+        } else {
+            config.input_timeout
+        };
+        debug!("input timeout: {input_timeout:?}");
         Ok(Self {
             indicator,
+            prompt,
             buttons,
             labels: components.labels,
             width,
@@ -983,7 +1031,7 @@ impl Dialog {
             mouse_middle_pressed: false,
             background: config.background.into(),
             background_original: config.background,
-            input_timeout_duration: config.input_timeout.map(Duration::from_secs),
+            input_timeout_duration: input_timeout.map(Duration::from_secs),
             input_timeout: None,
             debug,
             button_pressed: false,
@@ -996,7 +1044,27 @@ impl Dialog {
 
     // TODO
     pub fn uses_cursor(&self) -> bool {
-        matches!(self.indicator, Indicator::Strings(..))
+        matches!(self.indicator, Some(Indicator::Strings(..)))
+    }
+
+    pub fn set_focused(&mut self, focused: bool) {
+        if let Some(indicator) = &mut self.indicator {
+            indicator.set_focused(focused);
+        }
+    }
+
+    /// Inserts pasted text into the passphrase.
+    pub fn paste(&mut self, s: &str) {
+        if let Some(indicator) = &mut self.indicator {
+            indicator.pass_insert(s, true);
+        }
+    }
+
+    pub fn into_answer(self) -> Answer {
+        match self.indicator {
+            Some(indicator) => Answer::Passphrase(indicator.into_pass()),
+            None => Answer::Confirmed,
+        }
     }
 
     pub fn set_transparency(&mut self, enable: bool) {
@@ -1021,12 +1089,16 @@ impl Dialog {
     }
 
     pub fn set_next_frame(&mut self) {
-        self.indicator.set_next_frame();
+        if let Some(indicator) = &mut self.indicator {
+            indicator.set_next_frame();
+        }
     }
 
     pub fn set_painted(&mut self) {
         trace!("set_painted");
-        self.indicator.set_painted();
+        if let Some(indicator) = &mut self.indicator {
+            indicator.set_painted();
+        }
         for b in &mut self.buttons {
             b.set_painted();
         }
@@ -1034,7 +1106,7 @@ impl Dialog {
     }
 
     pub fn dirty(&self) -> bool {
-        if self.indicator.dirty() {
+        if self.indicator.as_ref().is_some_and(|i| i.dirty()) {
             return true;
         }
         for b in &self.buttons {
@@ -1050,7 +1122,9 @@ impl Dialog {
             return self.init(cr);
         }
 
-        self.indicator.repaint(cr, &self.background);
+        if let Some(indicator) = &self.indicator {
+            indicator.repaint(cr, &self.background);
+        }
         for (i, b) in self.buttons.iter().enumerate() {
             if b.dirty {
                 trace!("button {i} dirty");
@@ -1068,7 +1142,7 @@ impl Dialog {
     }
 
     pub fn set_keyboard(&self, keyboard: &Keyboard) {
-        if matches!(self.indicator, Indicator::Strings(..)) {
+        if matches!(self.indicator, Some(Indicator::Strings(..))) {
             let direction = self
                 .config_direction
                 .unwrap_or_else(|| keyboard.get_direction());
@@ -1094,14 +1168,18 @@ impl Dialog {
         for l in &self.labels {
             l.paint(cr);
         }
-        self.indicator.paint(cr);
+        if let Some(indicator) = &self.indicator {
+            indicator.paint(cr);
+        }
         for b in &self.buttons {
             b.paint(cr);
         }
     }
 
     pub fn init_events(&mut self) {
-        self.indicator.init_timeouts();
+        if let Some(indicator) = &mut self.indicator {
+            indicator.init_timeouts();
+        }
         self.input_timeout = Some(Box::pin(sleep(
             self.input_timeout_duration
                 .unwrap_or_else(|| Duration::from_secs(0)),
@@ -1109,12 +1187,23 @@ impl Dialog {
     }
 
     pub async fn handle_events(&mut self) -> Action {
+        let Self {
+            indicator,
+            input_timeout,
+            input_timeout_duration,
+            ..
+        } = self;
         tokio::select! {
-            () = self.input_timeout.as_mut().unwrap(), if self.input_timeout_duration.is_some() => {
+            () = input_timeout.as_mut().unwrap(), if input_timeout_duration.is_some() => {
                 info!("input timeout");
                 Action::Cancel
             }
-            () = self.indicator.handle_events() => {
+            () = async {
+                match indicator {
+                    Some(indicator) => indicator.handle_events().await,
+                    None => std::future::pending().await,
+                }
+            } => {
                 Action::Nothing
             }
             else => std::future::pending().await
@@ -1133,10 +1222,9 @@ impl Dialog {
                 b.set_hover(false);
             }
         }
-        if !found && self.indicator.is_inside(x, y) {
-            self.indicator.set_hover(true, xcontext)?;
-        } else {
-            self.indicator.set_hover(false, xcontext)?;
+        if let Some(indicator) = &mut self.indicator {
+            let hover = !found && indicator.is_inside(x, y);
+            indicator.set_hover(hover, xcontext)?;
         }
         Ok(())
     }
@@ -1145,7 +1233,10 @@ impl Dialog {
         for b in &mut self.buttons {
             b.set_hover(false);
         }
-        self.indicator.set_hover(false, xcontext)
+        if let Some(indicator) = &mut self.indicator {
+            indicator.set_hover(false, xcontext)?;
+        }
+        Ok(())
     }
 
     pub fn cairo_context_changed(&mut self, cr: &cairo::Context) {
@@ -1220,7 +1311,9 @@ impl Dialog {
             }
             (xproto::ButtonIndex::M2, true) if self.mouse_middle_pressed => {
                 self.mouse_middle_pressed = false;
-                if x >= 0.0 && x < self.width && y >= 0.0 && y < self.height {
+                let inside = x >= 0.0 && x < self.width && y >= 0.0 && y < self.height;
+                // Without an indicator there is nothing to paste into.
+                if inside && self.indicator.is_some() {
                     Action::PastePrimary
                 } else {
                     Action::Nothing
@@ -1243,8 +1336,10 @@ impl Dialog {
                 xcontext.paste_clipboard()?;
             }
             Action::PlainText => {
-                self.indicator.toggle_plaintext();
-                self.buttons[3].toggle();
+                if let Some(indicator) = &mut self.indicator {
+                    indicator.toggle_plaintext();
+                    self.buttons[3].toggle();
+                }
             }
             Action::Nothing => {}
         }
@@ -1256,18 +1351,27 @@ impl Dialog {
     fn handle_mouse_left_button_press(&mut self, x: f64, y: f64, release: bool) -> Action {
         if release {
             self.button_pressed = false;
+            // The only button of a notification closes it.
+            let actions: &[Action] = if self.prompt == Prompt::Notify {
+                &[Action::Cancel]
+            } else {
+                &Components::ACTIONS
+            };
             for (i, b) in self.buttons.iter_mut().enumerate() {
                 if b.pressed {
                     b.set_pressed(false);
                     if b.is_inside(x, y) {
                         trace!("release inside button {i}");
-                        return Components::ACTIONS[i];
+                        return actions[i];
                     }
                     return Action::Nothing;
                 }
             }
         } else {
-            let inside = self.indicator.set_cursor(x, y);
+            let inside = self
+                .indicator
+                .as_mut()
+                .is_some_and(|indicator| indicator.set_cursor(x, y));
             if inside {
                 return Action::Nothing;
             }
@@ -1322,6 +1426,20 @@ impl Dialog {
             debug!("key: {key:#x}, key_sym {key_sym:#x}");
         }
 
+        let Some(indicator) = &mut self.indicator else {
+            // Nothing is typed in. A notification must not go away by a key which was meant
+            // for another window, so only Escape closes it.
+            return Ok(match key_sym {
+                keysyms::XKB_KEY_Return | keysyms::XKB_KEY_KP_Enter
+                    if self.prompt == Prompt::Confirm =>
+                {
+                    Action::Ok
+                }
+                keysyms::XKB_KEY_Escape => Action::Cancel,
+                _ => Action::Nothing,
+            });
+        };
+
         let mut composed = false;
         if let Some(ref compose) = keyboard.compose {
             if compose.state_feed(key_sym) == xkb_compose_feed_result::XKB_COMPOSE_FEED_ACCEPTED {
@@ -1344,6 +1462,10 @@ impl Dialog {
         }
 
         let ctrl = keyboard.key_has_ctrl(key);
+        let shift = keyboard.mod_name_is_active(
+            keyboard::names::XKB_MOD_NAME_SHIFT,
+            keyboard::xkb_state_component::XKB_STATE_MODS_EFFECTIVE,
+        );
         // The shortcuts with a letter have to work in the layouts which do not have the letter.
         if ctrl && !composed {
             key_sym = keyboard.key_get_shortcut_sym(key);
@@ -1361,27 +1483,18 @@ impl Dialog {
             keysyms::XKB_KEY_Escape => {
                 action = Action::Cancel;
             }
-            keysyms::XKB_KEY_BackSpace => self.indicator.pass_delete(ctrl),
+            keysyms::XKB_KEY_BackSpace => indicator.pass_delete(ctrl),
             keysyms::XKB_KEY_Delete | keysyms::XKB_KEY_KP_Delete => {
-                self.indicator.pass_delete_forward(ctrl);
+                indicator.pass_delete_forward(ctrl);
             }
-            keysyms::XKB_KEY_h if ctrl => self.indicator.pass_delete(false),
-            keysyms::XKB_KEY_u if ctrl => self.indicator.pass_clear(),
+            keysyms::XKB_KEY_h if ctrl => indicator.pass_delete(false),
+            keysyms::XKB_KEY_u if ctrl => indicator.pass_clear(),
             keysyms::XKB_KEY_v if ctrl => {
                 xcontext.paste_clipboard()?;
             }
-            keysyms::XKB_KEY_Left => self
-                .indicator
-                .move_visually(indicator::Direction::Left, ctrl),
-            keysyms::XKB_KEY_Right => self
-                .indicator
-                .move_visually(indicator::Direction::Right, ctrl),
-            keysyms::XKB_KEY_Insert
-                if xcontext.keyboard().mod_name_is_active(
-                    keyboard::names::XKB_MOD_NAME_SHIFT,
-                    keyboard::xkb_state_component::XKB_STATE_MODS_EFFECTIVE,
-                ) =>
-            {
+            keysyms::XKB_KEY_Left => indicator.move_visually(indicator::Direction::Left, ctrl),
+            keysyms::XKB_KEY_Right => indicator.move_visually(indicator::Direction::Right, ctrl),
+            keysyms::XKB_KEY_Insert if shift => {
                 xcontext.paste_primary()?;
             }
             _ => {
@@ -1403,8 +1516,26 @@ impl Dialog {
         // Keys without a binding above, like Tab, translate to ASCII control characters. Those
         // are not meant to be typed into the passphrase.
         if !s.is_empty() && !s.chars().any(char::is_control) {
-            self.indicator.pass_insert(s, false);
+            indicator.pass_insert(s, false);
         }
         Ok(Action::Nothing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_from_hint() {
+        let prompt = |hint: &str| Prompt::from_hint(Some(OsStr::new(hint)));
+        assert_eq!(Prompt::from_hint(None), Prompt::Entry);
+        assert_eq!(prompt(""), Prompt::Entry);
+        assert_eq!(prompt("confirm"), Prompt::Confirm);
+        assert_eq!(prompt("Confirm"), Prompt::Confirm);
+        assert_eq!(prompt("none"), Prompt::Notify);
+        assert_eq!(prompt("NONE"), Prompt::Notify);
+        // What a later OpenSSH might add.
+        assert_eq!(prompt("something"), Prompt::Entry);
     }
 }

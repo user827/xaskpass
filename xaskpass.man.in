@@ -10,6 +10,9 @@ xaskpass \- a lightweight passphrase dialog
 stdout. \fBxaskpass\fR can be used for example with \fBssh\fR(1) and \fBsudo\fR(8) by setting its path in
 SSH_ASKPASS and SUDO_ASKPASS respectively.
 
+\fBssh\fR(1) can also ask only for a confirmation or show a notification with the dialog. See
+SSH_ASKPASS_PROMPT below.
+
 The passphrase can have at most 512 characters. Typed or pasted input which would make it longer is
 rejected as a whole.
 
@@ -48,10 +51,19 @@ See \fB\-h\fR or \fB\-\-help\fR for all options.
 $XDG_CONFIG_HOME/xaskpass/xaskpass.toml. If not found,
 $XDG_CONFIG_DIRS/xaskpass/xaskpass.toml is tried.
 A default configuration file with comments should be in /etc/xdg/xaskpass/xaskpass.default.toml.
+.SH ENVIRONMENT
+.TP
+SSH_ASKPASS_PROMPT
+Tells what the dialog is for. \fBssh\fR(1) and its tools set it when they do not ask for a
+passphrase. With the value \fIconfirm\fR \fIlabel\fR is a question: the dialog has only the buttons
+for yes and no, [Enter] answers yes and [Escape] no, and nothing is printed. With the value
+\fInone\fR \fIlabel\fR is a notification: the dialog has only a button to close it, [Escape] closes
+it too, and it does not time out. With any other value a passphrase is asked for. The keyboard is
+grabbed only for a passphrase.
 .SH "SEE ALSO"
 The repository/homepage is at https://github.com/user827/xaskpass.
 .SH "BUGS"
 Found a bug? Please report it at https://github.com/user827/xaskpass/issues.
 .SH "EXIT CODES"
-\fBxaskpass\fR returns 0 after successfully reading a password,
-1 if it was cancelled by the user and 2 if an error occurred.
+\fBxaskpass\fR returns 0 after successfully reading a password or when a question was answered
+with yes, 1 if it was cancelled, answered with no or closed by the user and 2 if an error occurred.

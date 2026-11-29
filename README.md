@@ -50,6 +50,11 @@ pacman -S libxkbcommon libxkbcommon-x11 libxcb pango cairo clang
 To make `ssh` or `sudo` use `xaskpass` set
 `SSH_ASKPASS=/path/to/xaskpass` or `SUDO_ASKPASS` (and use `sudo -A`) respectively.
 
+The hint `ssh` gives in `SSH_ASKPASS_PROMPT` is followed: with `confirm` the
+dialog only asks yes or no, for example when a key added with `ssh-add -c` is
+used, and with `none` it only shows a notification, for example when a security
+key waits to be touched.
+
 ## Configuration
 
 Xaskpass first tries to read configuration from `$XDG_CONFIG_HOME/xaskpass/xaskpass.toml`. If not found,

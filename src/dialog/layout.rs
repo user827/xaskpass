@@ -228,3 +228,33 @@ pub fn top_right(
 
     (width, height)
 }
+
+/// The layout of a dialog without an indicator: the label with the buttons in a row below it.
+pub fn message(config: &config::Layout, components: &mut Components) -> (f64, f64) {
+    let horizontal_spacing: f64 = config.horizontal_spacing(components.text_height);
+    let vertical_spacing = config.vertical_spacing(components.text_height);
+    let (buttons_width, button_height, spaces) = components
+        .buttons
+        .iter()
+        .fold((0.0_f64, 0.0_f64, 1.0), |(width, height, spaces), b| {
+            (width + b.width, height.max(b.height), spaces + 1.0)
+        });
+    let button_area_width = buttons_width + spaces * horizontal_spacing;
+    components.label().calc_extents(config.text_width, true);
+    let label_area_width = components.label().width + (2.0 * horizontal_spacing);
+    let width = label_area_width.max(button_area_width);
+    // floor instead of round so these stay within the widths specified above
+    components.label().x = ((width - components.label().width) / 2.0).floor();
+    components.label().y = vertical_spacing;
+
+    let button_y = components.label().y + components.label().height + vertical_spacing;
+    let inter_button_space = ((width - buttons_width) / spaces).floor();
+    let mut x = inter_button_space;
+    for b in &mut components.buttons {
+        b.x = x;
+        b.y = button_y;
+        x += b.width + inter_button_space;
+    }
+
+    (width, button_y + button_height + vertical_spacing)
+}

@@ -161,6 +161,9 @@ pub struct Dialog {
     #[serde(deserialize_with = "option_explicit_none")]
     pub direction: Option<PangoDirection>,
     pub label: String,
+    pub yes_label: String,
+    pub no_label: String,
+    pub close_label: String,
     pub alignment: PangoAlignment,
     #[serde(serialize_with = "option_explicit_serialize")]
     #[serde(deserialize_with = "option_explicit_none")]
@@ -203,6 +206,9 @@ impl Default for Dialog {
             indicator_label_foreground: "#5c616c".parse().unwrap(),
             background: "#f5f6f7ee".parse().unwrap(),
             label: "Please enter your authentication passphrase:".into(),
+            yes_label: "Yes".into(),
+            no_label: "No".into(),
+            close_label: "Close".into(),
             alignment: PangoAlignment::Left,
             indicator_label: "Secret:".into(),
             input_timeout: Some(30),

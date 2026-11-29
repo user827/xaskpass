@@ -29,6 +29,12 @@ background = '#f5f6f7ee'
 alignment = 'Left'
 # the default label when none is given as an argument
 label = 'Please enter your authentication passphrase:'
+# The labels of the buttons when the dialog asks a question or shows a
+# notification instead of asking for a passphrase (see SSH_ASKPASS_PROMPT in
+# the manual). The buttons look like the ok and cancel buttons.
+yes_label = 'Yes'
+no_label = 'No'
+close_label = 'Close'
 # set to 'none' to disable timeout
 input_timeout = 30
 indicator_label = 'Secret:'

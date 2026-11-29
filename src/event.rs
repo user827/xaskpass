@@ -11,10 +11,9 @@ use x11rb::protocol::Event;
 use zeroize::Zeroize;
 
 use crate::backbuffer::Backbuffer;
-use crate::dialog::{Action, Dialog};
+use crate::dialog::{Action, Answer, Dialog};
 use crate::errors::{Error, Result, Unsupported};
 use crate::keyboard::Keyboard;
-use crate::secret::Passphrase;
 use crate::Connection;
 
 /// How long the owner of a selection is waited for before another paste can be tried.
@@ -184,7 +183,8 @@ impl<'a> XContext<'a> {
         }
     }
 
-    pub async fn run_events(&mut self, mut dialog: Dialog) -> Result<Option<Passphrase>> {
+    /// Runs the dialog until the user answers it. `None` tells it was cancelled.
+    pub async fn run_events(&mut self, mut dialog: Dialog) -> Result<Option<Answer>> {
         dialog.init_events();
         self.flush(&mut dialog)?;
         tokio::pin! { let events_ready = self.config.xfd.readable(); }
@@ -232,7 +232,7 @@ impl<'a> XContext<'a> {
         }
         match state {
             State::Continue => unreachable!(),
-            State::Ready => Ok(Some(dialog.indicator.into_pass())),
+            State::Ready => Ok(Some(dialog.into_answer())),
             State::Cancelled => Ok(None),
         }
     }
@@ -514,7 +514,7 @@ impl<'a> XContext<'a> {
                         // Like typed input, the passphrase takes no control characters. A NUL
                         // cannot even be shown, and a copied line often ends in a newline.
                         val.retain(|c| !c.is_control());
-                        dialog.indicator.pass_insert(&val, true);
+                        dialog.paste(&val);
                         val.zeroize();
                     }
                 }
@@ -525,7 +525,7 @@ impl<'a> XContext<'a> {
                 } else if fe.mode == xproto::NotifyMode::UNGRAB {
                     self.keyboard_grabbed = false;
                 }
-                dialog.indicator.set_focused(true);
+                dialog.set_focused(true);
             }
             Event::FocusOut(fe) => {
                 if fe.mode == xproto::NotifyMode::GRAB {
@@ -536,7 +536,7 @@ impl<'a> XContext<'a> {
                 if fe.mode != xproto::NotifyMode::GRAB
                     && fe.mode != xproto::NotifyMode::WHILE_GRABBED
                 {
-                    dialog.indicator.set_focused(false);
+                    dialog.set_focused(false);
                 }
             }
             Event::ClientMessage(mut client_message) => {
