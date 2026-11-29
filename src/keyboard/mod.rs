@@ -230,10 +230,12 @@ unsafe fn state_key_has_ctrl(state: *mut ffi::xkb_state, key: Keycode) -> bool {
 /// keysym the key has in another layout. The shortcuts are bound to Latin letters, which a
 /// Cyrillic or a Greek layout does not have. xkbcommon finds the control characters the same
 /// way.
+///
+/// A letter is given in lower case, as Caps Lock and Shift do not make it another shortcut.
 unsafe fn state_key_get_shortcut_sym(state: *mut ffi::xkb_state, key: Keycode) -> Keysym {
     let sym = ffi::xkb_state_key_get_one_sym(state, key);
     if sym <= 0x7f {
-        return sym;
+        return ffi::xkb_keysym_to_lower(sym);
     }
     let keymap = ffi::xkb_state_get_keymap(state);
     for layout in 0..ffi::xkb_keymap_num_layouts_for_key(keymap, key) {
@@ -250,7 +252,7 @@ unsafe fn state_key_get_shortcut_sym(state: *mut ffi::xkb_state, key: Keycode) -
             std::ptr::addr_of_mut!(syms),
         );
         if count == 1 && *syms <= 0x7f {
-            return *syms;
+            return ffi::xkb_keysym_to_lower(*syms);
         }
     }
     sym
@@ -359,6 +361,15 @@ mod tests {
 
     /// Runs `test` with the state of a keyboard which has the layouts and Ctrl held.
     fn with_ctrl_held<T>(layouts: &CStr, test: impl FnOnce(*mut ffi::xkb_state) -> T) -> T {
+        with_mods_held(layouts, &[names::XKB_MOD_NAME_CTRL], test)
+    }
+
+    /// Runs `test` with the state of a keyboard which has the layouts and the modifiers held.
+    fn with_mods_held<T>(
+        layouts: &CStr,
+        mods: &[&[u8]],
+        test: impl FnOnce(*mut ffi::xkb_state) -> T,
+    ) -> T {
         unsafe {
             let context = ffi::xkb_context_new(ffi::xkb_context_flags::XKB_CONTEXT_NO_FLAGS);
             assert!(!context.is_null());
@@ -377,9 +388,12 @@ mod tests {
             assert!(!keymap.is_null(), "keymap for {layouts:?}");
             let state = ffi::xkb_state_new(keymap);
             assert!(!state.is_null());
-            let ctrl =
-                ffi::xkb_keymap_mod_get_index(keymap, names::XKB_MOD_NAME_CTRL.as_ptr().cast());
-            ffi::xkb_state_update_mask(state, 1 << ctrl, 0, 0, 0, 0, 0);
+            let mask = mods.iter().fold(0, |mask, name| {
+                let index = ffi::xkb_keymap_mod_get_index(keymap, name.as_ptr().cast());
+                assert!(index != ffi::XKB_MOD_INVALID);
+                mask | 1 << index
+            });
+            ffi::xkb_state_update_mask(state, mask, 0, 0, 0, 0, 0);
             let ret = test(state);
             ffi::xkb_state_unref(state);
             ffi::xkb_keymap_unref(keymap);
@@ -403,6 +417,36 @@ mod tests {
     fn shortcut_sym_from_another_layout() {
         assert_eq!(shortcut_sym(c"ru,us", KEY_U), keysyms::XKB_KEY_u);
         assert_eq!(shortcut_sym(c"gr,us", KEY_U), keysyms::XKB_KEY_u);
+    }
+
+    #[test]
+    fn shortcut_sym_is_in_lower_case() {
+        let shortcut_sym = |layouts: &CStr, modifier: &[u8]| {
+            with_mods_held(
+                layouts,
+                &[names::XKB_MOD_NAME_CTRL, modifier],
+                |state| unsafe {
+                    // The modifier has to change the keysym for the test to tell anything.
+                    assert_ne!(
+                        ffi::xkb_state_key_get_one_sym(state, KEY_U),
+                        keysyms::XKB_KEY_u
+                    );
+                    state_key_get_shortcut_sym(state, KEY_U)
+                },
+            )
+        };
+        assert_eq!(
+            shortcut_sym(c"us", names::XKB_MOD_NAME_CAPS),
+            keysyms::XKB_KEY_u
+        );
+        assert_eq!(
+            shortcut_sym(c"us", names::XKB_MOD_NAME_SHIFT),
+            keysyms::XKB_KEY_u
+        );
+        assert_eq!(
+            shortcut_sym(c"ru,us", names::XKB_MOD_NAME_CAPS),
+            keysyms::XKB_KEY_u
+        );
     }
 
     #[test]
