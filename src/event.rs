@@ -1,7 +1,7 @@
 use anyhow::Context;
 use log::{debug, trace, warn};
 use tokio::io::unix::AsyncFd;
-use tokio::time::Instant;
+use tokio::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
 use x11rb::connection::RequestConnection;
 use x11rb::protocol::xfixes::{self, ConnectionExt as _};
@@ -16,6 +16,9 @@ use crate::errors::{Error, Result, Unsupported};
 use crate::keyboard::Keyboard;
 use crate::secret::Passphrase;
 use crate::Connection;
+
+/// How long the owner of a selection is waited for before another paste can be tried.
+const XSEL_TIMEOUT: Duration = Duration::from_secs(1);
 
 enum State {
     Continue,
@@ -45,7 +48,7 @@ pub struct XContext<'a> {
     config: Config<'a>,
     keyboard_grabbed: bool,
     first_expose_received: bool,
-    xsel_in_progress: bool,
+    xsel_requested: Option<Instant>,
     xfd_eagain: bool,
     xcb_events_queued_maybe: bool,
     x_unflushed_count: u32,
@@ -95,7 +98,7 @@ impl<'a> XContext<'a> {
             config,
             keyboard_grabbed: false,
             first_expose_received: false,
-            xsel_in_progress: false,
+            xsel_requested: None,
             xfd_eagain: false,
             xcb_events_queued_maybe: true, // assume there are to be safe
             x_unflushed_count: 0,
@@ -240,35 +243,32 @@ impl<'a> XContext<'a> {
 
     pub fn paste_primary(&mut self) -> Result<()> {
         trace!("PRIMARY selection");
-        if self.xsel_in_progress {
-            warn!("xsel already in progress");
-            return Ok(());
-        }
-        self.conn().convert_selection(
-            self.config.window.window(),
-            xproto::AtomEnum::PRIMARY.into(),
-            self.config.atoms.UTF8_STRING,
-            self.config.atoms.XSEL_DATA,
-            x11rb::CURRENT_TIME,
-        )?;
-        self.xsel_in_progress = true;
-        Ok(())
+        self.convert_selection(xproto::AtomEnum::PRIMARY.into())
     }
 
     pub fn paste_clipboard(&mut self) -> Result<()> {
         trace!("CLIPBOARD selection");
-        if self.xsel_in_progress {
-            warn!("xsel already in progress");
-            return Ok(());
+        self.convert_selection(self.config.atoms.CLIPBOARD)
+    }
+
+    fn convert_selection(&mut self, selection: xproto::Atom) -> Result<()> {
+        if let Some(requested) = self.xsel_requested {
+            // The owner of the selection might never answer. That must not disable pasting for
+            // good.
+            if requested.elapsed() < XSEL_TIMEOUT {
+                warn!("xsel already in progress");
+                return Ok(());
+            }
+            warn!("previous xsel request timed out");
         }
         self.conn().convert_selection(
             self.config.window.window(),
-            self.config.atoms.CLIPBOARD,
+            selection,
             self.config.atoms.UTF8_STRING,
             self.config.atoms.XSEL_DATA,
             x11rb::CURRENT_TIME,
         )?;
-        self.xsel_in_progress = true;
+        self.xsel_requested = Some(Instant::now());
         Ok(())
     }
 
@@ -371,12 +371,12 @@ impl<'a> XContext<'a> {
                 }
             }
             Event::SelectionNotify(sn) => {
-                if !self.xsel_in_progress {
+                if self.xsel_requested.is_none() {
                     warn!("got selection notify but xsel not in progress");
                 }
                 if sn.property == x11rb::NONE {
                     warn!("invalid selection");
-                    self.xsel_in_progress = false;
+                    self.xsel_requested = None;
                     return Ok(State::Continue);
                 }
                 let selection = self
@@ -390,7 +390,7 @@ impl<'a> XContext<'a> {
                         u32::MAX,
                     )?
                     .reply()?;
-                self.xsel_in_progress = false;
+                self.xsel_requested = None;
                 // TODO
                 // Deleting an INCR property would ask the owner to start sending the data.
                 if selection.type_ == self.config.atoms.INCR {
