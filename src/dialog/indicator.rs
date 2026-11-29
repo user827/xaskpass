@@ -685,7 +685,7 @@ impl Classic {
         cr.set_line_width(self.border_width);
         for (ix, i) in self.indicators.iter().enumerate() {
             let is_lid = self.pass.len > 0
-                && (self.show_selection_do || self.pass.len - 1 % self.indicators.len() == ix);
+                && (self.show_selection_do || (self.pass.len - 1) % self.indicators.len() == ix);
             super::Button::rounded_rectangle(
                 cr,
                 self.radius_x,
