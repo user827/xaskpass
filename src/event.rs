@@ -1,5 +1,5 @@
 use anyhow::Context;
-use log::{debug, trace, warn};
+use log::{debug, info, trace, warn};
 use tokio::io::unix::AsyncFd;
 use tokio::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
@@ -590,6 +590,12 @@ impl<'a> XContext<'a> {
             Event::UnmapNotify(..) => {
                 debug!("set invisible");
                 self.config.backbuffer.visible = false;
+            }
+            // Nothing draws to a window which is gone, so the dialog would stay there unseen
+            // until the input timeout, if there is one.
+            Event::DestroyNotify(ev) if ev.window == self.config.window.window() => {
+                info!("the window was destroyed");
+                return Ok(State::Cancelled);
             }
             // Ignored events:
             // A grabbed keyboard sends these too. They tell the keys of the passphrase like the
