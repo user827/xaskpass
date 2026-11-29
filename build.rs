@@ -15,8 +15,11 @@ fn get_git_version() -> Result<String, Box<dyn std::error::Error>> {
                 println!("cargo:rerun-if-changed=.git/refs/heads");
             }
         }
-        if Path::new(".git/packed-refs").exists() {
-            println!("cargo:rerun-if-changed=.git/packed-refs");
+        // The version also changes when the commit gets tagged.
+        for path in [".git/packed-refs", ".git/refs/tags"] {
+            if Path::new(path).exists() {
+                println!("cargo:rerun-if-changed={path}");
+            }
         }
     }
     let git_version = std::process::Command::new("git")
