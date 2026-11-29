@@ -592,8 +592,13 @@ impl<'a> XContext<'a> {
                 self.config.backbuffer.visible = false;
             }
             // Ignored events:
+            // A grabbed keyboard sends these too. They tell the keys of the passphrase like the
+            // presses do, so the event is not logged.
+            Event::KeyRelease(..) => {
+                trace!("ignored key release");
+            }
             // unminimized
-            Event::MapNotify(..) | Event::ReparentNotify(..) | Event::KeyRelease(..) => {
+            Event::MapNotify(..) | Event::ReparentNotify(..) => {
                 trace!("ignored event {event:?}");
             }
             event => {
