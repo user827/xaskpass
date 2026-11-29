@@ -174,7 +174,7 @@ impl<'a> Keyboard<'a> {
         let range = unsafe {
             let keymap = ffi::xkb_state_get_keymap(self.state);
             assert!(!keymap.is_null());
-            ffi::xkb_keymap_min_keycode(keymap)..ffi::xkb_keymap_max_keycode(keymap)
+            ffi::xkb_keymap_min_keycode(keymap)..=ffi::xkb_keymap_max_keycode(keymap)
         };
         let mut ltr_minus_rtl = 0;
         for key in range {
