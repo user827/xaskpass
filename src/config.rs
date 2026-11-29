@@ -25,13 +25,18 @@ impl Loader {
     }
 
     pub fn load_path(path: &Path) -> Result<Config> {
-        let data = std::fs::read_to_string(path).context("Config file")?;
-        let config = toml::from_str(&data).context("Config Toml")?;
+        // A file which was found and not given is not known to the user otherwise.
+        let file = || format!("config file {}", path.display());
+        let data = std::fs::read_to_string(path).with_context(file)?;
+        let config = toml::from_str(&data).with_context(file)?;
         // The settings as they were written tell what the ones above do not: a setting which
         // is not known is left out without an error, and it is most likely a typing error.
-        let written: toml::Table = toml::from_str(&data).context("Config Toml")?;
+        let written: toml::Table = toml::from_str(&data).with_context(file)?;
         if let Some((setting, number)) = non_finite_number(&written, "") {
-            bail!("invalid {setting} {number}: it has to be a finite number");
+            bail!(
+                "{}: invalid {setting} {number}: it has to be a finite number",
+                file()
+            );
         }
         let mut unknown = Vec::new();
         unknown_settings(&written, &known_settings()?, "", &mut unknown);
