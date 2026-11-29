@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use log::warn;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use toml::Value;
 
@@ -25,7 +26,16 @@ impl Loader {
 
     pub fn load_path(path: &Path) -> Result<Config> {
         let data = std::fs::read_to_string(path).context("Config file")?;
-        Ok(toml::from_str(&data).context("Config Toml")?)
+        let config = toml::from_str(&data).context("Config Toml")?;
+        // The settings as they were written tell what the ones above do not: a setting which
+        // is not known is left out without an error, and it is most likely a typing error.
+        let written: toml::Table = toml::from_str(&data).context("Config Toml")?;
+        let mut unknown = Vec::new();
+        unknown_settings(&written, &known_settings()?, "", &mut unknown);
+        for setting in unknown {
+            warn!("{}: unknown setting {setting}", path.display());
+        }
+        Ok(config)
     }
 
     pub fn print(cfg: &Config) -> Result<()> {
@@ -35,6 +45,88 @@ impl Loader {
             .write_all(toml.as_bytes())
             .context("writing the configuration")?;
         Ok(())
+    }
+}
+
+/// The name of the setting `key` in the table `table`.
+fn setting_name(table: &str, key: &str) -> String {
+    if table.is_empty() {
+        key.into()
+    } else {
+        format!("{table}.{key}")
+    }
+}
+
+/// Every setting there is: the default configuration with the tables of every type of an
+/// indicator, of which a configuration has only the one in use.
+fn known_settings() -> Result<toml::Table> {
+    let strings = |strings| IndicatorType::Strings {
+        strings: IndicatorStrings {
+            strings,
+            ..IndicatorStrings::default()
+        },
+    };
+    let indicator_types = [
+        IndicatorType::Circle {
+            circle: IndicatorCircle::default(),
+        },
+        IndicatorType::Classic {
+            classic: IndicatorClassic::default(),
+        },
+        strings(StringType::Asterisk {
+            asterisk: Asterisk::default(),
+        }),
+        strings(StringType::Custom {
+            custom: Custom::default(),
+        }),
+        strings(StringType::Disco {
+            disco: Disco::default(),
+        }),
+    ];
+    let mut known = toml::Table::new();
+    for indicator_type in indicator_types {
+        let mut config = Config::default();
+        config.dialog.indicator.indicator_type = indicator_type;
+        merge_tables(
+            &mut known,
+            toml::Table::try_from(config).context("toml serialize")?,
+        );
+    }
+    Ok(known)
+}
+
+/// Adds to `into` what it does not have of `from`.
+fn merge_tables(into: &mut toml::Table, from: toml::Table) {
+    for (key, value) in from {
+        match into.entry(key) {
+            toml::map::Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            toml::map::Entry::Occupied(mut entry) => {
+                if let (Value::Table(into), Value::Table(from)) = (entry.get_mut(), value) {
+                    merge_tables(into, from);
+                }
+            }
+        }
+    }
+}
+
+/// Collects the names of the settings of `written` which are not in `known`.
+fn unknown_settings(
+    written: &toml::Table,
+    known: &toml::Table,
+    table: &str,
+    unknown: &mut Vec<String>,
+) {
+    for (key, value) in written {
+        let name = setting_name(table, key);
+        match (known.get(key), value) {
+            (None, _) => unknown.push(name),
+            (Some(Value::Table(known)), Value::Table(written)) => {
+                unknown_settings(written, known, &name, unknown);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -709,6 +801,47 @@ mod tests {
         assert_eq!(toml::to_string_pretty(&config).unwrap(), default);
         // What --gen-config prints can be read back.
         assert_eq!(toml::to_string_pretty(&parse(&default)).unwrap(), default);
+    }
+
+    fn unknown(toml: &str) -> Vec<String> {
+        let mut unknown = Vec::new();
+        unknown_settings(
+            &toml::from_str(toml).unwrap(),
+            &known_settings().unwrap(),
+            "",
+            &mut unknown,
+        );
+        unknown
+    }
+
+    #[test]
+    fn default_file_has_only_known_settings() {
+        // The file has the tables of every type of an indicator.
+        assert_eq!(
+            unknown(include_str!("../xaskpass.default.toml")),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            unknown("[dialog]\nfont_file = '/a/font.ttf'"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn unknown_settings_are_found() {
+        assert_eq!(
+            unknown(
+                "tittle = 'a'\n[dialog]\ninput_timout = 5\n[dialog.indicator.circl]\n\
+                 diameter = 5\n[dialog.indicator.circle]\ndiametre = 5\n[nosuch]\na = 1"
+            ),
+            [
+                "dialog.indicator.circl",
+                "dialog.indicator.circle.diametre",
+                "dialog.input_timout",
+                "nosuch",
+                "tittle"
+            ]
+        );
     }
 
     #[test]
