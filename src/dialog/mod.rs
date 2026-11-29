@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use libc::{LC_ALL, LC_CTYPE};
-use log::{debug, info, log_enabled, trace};
+use log::{debug, info, log_enabled, trace, warn};
 use pango::prelude::FontExt as _;
 use tokio::time::{sleep, Instant, Sleep};
 use x11rb::protocol::xproto;
@@ -855,12 +855,19 @@ fn balance_button_extents(button1: &mut Button, button2: &mut Button) {
     button2.calc_total_extents();
 }
 
-pub fn set_locale_from_env() -> Result<()> {
-    let locale = unsafe { libc::setlocale(LC_ALL, c"".as_ptr().cast()) };
-    if locale.is_null() {
-        bail!("setlocale failed");
+/// Takes the locale of the environment into use. The system might not have it, for example when
+/// the environment comes from another host. That must not stop the dialog.
+pub fn set_locale_from_env() {
+    if !unsafe { libc::setlocale(LC_ALL, c"".as_ptr()) }.is_null() {
+        return;
     }
-    Ok(())
+    // One category which is not there fails them all. The character set and the language of
+    // the text come from this one.
+    if unsafe { libc::setlocale(LC_CTYPE, c"".as_ptr()) }.is_null() {
+        warn!("the system does not have the locale of the environment: using the C locale");
+    } else {
+        debug!("the system has only a part of the locale of the environment");
+    }
 }
 
 pub fn get_character_locale() -> Result<OsString> {

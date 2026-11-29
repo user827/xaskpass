@@ -283,15 +283,10 @@ pub struct Compose {
 impl Compose {
     fn new(context: *mut ffi::xkb_context) -> Result<Self> {
         debug!("loading compose table");
-        let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|l| {
-            if let Some(locale) = std::env::var_os(l) {
-                let bytes = locale.as_bytes();
-                if !bytes.is_empty() {
-                    return CString::new(bytes).ok();
-                }
-            }
-            None
-        });
+        // The locale which got taken into use. The one in the environment is not always there.
+        let locale = crate::dialog::get_character_locale()
+            .ok()
+            .and_then(|locale| CString::new(locale.as_bytes()).ok());
         let compose_table = unsafe {
             ffi::xkb_compose_table_new_from_locale(
                 context,

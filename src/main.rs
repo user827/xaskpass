@@ -663,7 +663,7 @@ fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) ->
 
     //let locale_os = dialog::getlocale().context("getlocale")?;
     //debug!("string locale: {}", locale_os.to_string_lossy());
-    dialog::set_locale_from_env().context("set_locale_from_env")?;
+    dialog::set_locale_from_env();
 
     let prompt = Prompt::from_hint(std::env::var_os(Prompt::ENV).as_deref());
     debug!("prompt: {prompt:?}");
