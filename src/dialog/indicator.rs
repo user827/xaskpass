@@ -873,6 +873,8 @@ impl Strings {
             }
             self.set_text();
             self.cursor += inserted;
+            // The new characters can form a cluster with the ones after them.
+            self.cursor_out_of_cluster();
             self.dirty = true;
             trace!("pass inserted");
         }
@@ -887,6 +889,18 @@ impl Strings {
             );
             assert!(!log_attrs.is_null());
             std::slice::from_raw_parts(log_attrs.cast(), n_attrs.try_into().expect("n_attrs"))
+        }
+    }
+
+    /// Moves a cursor which is inside a grapheme cluster of the shown password to the end of the
+    /// cluster. The layout has to be up to date.
+    fn cursor_out_of_cluster(&mut self) {
+        if !self.show_plain {
+            return;
+        }
+        let log_attrs = Self::get_log_attrs(&self.layout);
+        while self.cursor < self.pass.len && log_attrs[self.cursor].is_cursor_position() == 0 {
+            self.cursor += 1;
         }
     }
 
@@ -987,6 +1001,8 @@ impl Strings {
         self.pass.delete(cursor, end - 1);
         self.dirty = true;
         self.set_text();
+        // The characters around the deleted ones can now form a cluster.
+        self.cursor_out_of_cluster();
     }
 
     pub fn pass_delete(&mut self, word: bool) {
@@ -1006,6 +1022,8 @@ impl Strings {
         self.cursor = new_cursor;
         self.dirty = true;
         self.set_text();
+        // The characters around the deleted ones can now form a cluster.
+        self.cursor_out_of_cluster();
     }
 
     pub fn move_visually(&mut self, direction: Direction, word: bool) {
@@ -1124,10 +1142,7 @@ impl Strings {
 
         if self.show_plain {
             // The cursor may have been left in the middle of a grapheme cluster.
-            let log_attrs = Self::get_log_attrs(&self.layout);
-            while self.cursor < self.pass.len && log_attrs[self.cursor].is_cursor_position() == 0 {
-                self.cursor += 1;
-            }
+            self.cursor_out_of_cluster();
         } else if !self.content.use_cursor() {
             // Nothing shows where the cursor is and it cannot be moved anymore, so the input has
             // to go to the end.
