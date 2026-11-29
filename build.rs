@@ -33,8 +33,9 @@ fn get_git_version() -> Result<String, Box<dyn std::error::Error>> {
             );
         }
     }
-    // The version also changes when the commit gets tagged.
-    for name in ["packed-refs", "refs/tags"] {
+    // The version also changes when the commit gets tagged. With the reftable format all the refs
+    // are in one directory and the paths above never change.
+    for name in ["packed-refs", "refs/tags", "reftable"] {
         let path = common_dir.join(name);
         if path.exists() {
             println!("cargo:rerun-if-changed={}", path.display());
