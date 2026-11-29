@@ -1123,6 +1123,10 @@ impl Strings {
             while self.cursor < self.pass.len && log_attrs[self.cursor].is_cursor_position() == 0 {
                 self.cursor += 1;
             }
+        } else if !self.content.use_cursor() {
+            // Nothing shows where the cursor is and it cannot be moved anymore, so the input has
+            // to go to the end.
+            self.cursor = self.pass.len;
         }
     }
 
