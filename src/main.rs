@@ -379,19 +379,26 @@ async fn run_xcontext(
         title.push('@');
         title.push_str(&hostname.to_string_lossy());
     }
+    // A STRING is in ISO 8859-1. A title which has other characters is given in UTF-8 here too,
+    // as the window managers which read these instead of the _NET ones know that type better
+    // than they know compound text.
+    let (legacy_type, legacy_title) = match charset::to_latin1(&title) {
+        Some(latin1) => (xproto::AtomEnum::STRING.into(), latin1),
+        None => (atoms.UTF8_STRING, title.clone().into_bytes()),
+    };
     conn.change_property8(
         xproto::PropMode::REPLACE,
         window,
         xproto::AtomEnum::WM_NAME,
-        xproto::AtomEnum::STRING,
-        title.as_bytes(),
+        legacy_type,
+        &legacy_title,
     )?;
     conn.change_property8(
         xproto::PropMode::REPLACE,
         window,
         xproto::AtomEnum::WM_ICON_NAME,
-        xproto::AtomEnum::STRING,
-        title.as_bytes(),
+        legacy_type,
+        &legacy_title,
     )?;
     conn.change_property8(
         xproto::PropMode::REPLACE,
