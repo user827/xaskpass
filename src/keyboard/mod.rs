@@ -162,8 +162,9 @@ impl<'a> Keyboard<'a> {
                 u32::from(ev.base_mods),
                 u32::from(ev.latched_mods),
                 u32::from(ev.locked_mods),
-                ev.base_group.try_into().unwrap(),
-                ev.latched_group.try_into().unwrap(),
+                // The base and latched groups can be negative: xkbcommon expects them wrapped.
+                i32::from(ev.base_group) as u32,
+                i32::from(ev.latched_group) as u32,
                 ev.locked_group.into(),
             );
         };
