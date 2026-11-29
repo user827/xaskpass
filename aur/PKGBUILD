@@ -52,6 +52,6 @@ package() {
       _builddir=debug
   fi
   install -D -m755 target/$_builddir/xaskpass "$pkgdir"/usr/bin/xaskpass
-  install -D -m755 xaskpass.default.toml "$pkgdir/etc/xdg/xaskpass/xaskpass.default.toml"
+  install -D -m644 xaskpass.default.toml "$pkgdir/etc/xdg/xaskpass/xaskpass.default.toml"
   install -D -m644 "$outdir"/xaskpass.man "$pkgdir/usr/share/man/man1/xaskpass.1"
 }
