@@ -889,7 +889,7 @@ impl Strings {
     }
 
     fn move_backward_word(&self) -> usize {
-        if self.cursor == 0 || (!self.content.use_cursor() && !self.show_plain) {
+        if self.cursor == 0 || !self.show_plain {
             return 0;
         }
         let log_attrs = Self::get_log_attrs(&self.layout);
@@ -901,7 +901,7 @@ impl Strings {
     }
 
     fn move_forward_word(&self) -> usize {
-        if self.cursor >= self.pass.len || (!self.content.use_cursor() && !self.show_plain) {
+        if self.cursor >= self.pass.len || !self.show_plain {
             return self.pass.len;
         }
         let log_attrs = Self::get_log_attrs(&self.layout);
@@ -915,6 +915,11 @@ impl Strings {
     fn move_backspace(&self) -> usize {
         if self.cursor == 0 {
             return 0;
+        }
+        // The layout holds the password only in plaintext mode. Otherwise its log attrs describe
+        // the indicator text, which the password cursor must not index.
+        if !self.show_plain {
+            return self.cursor - 1;
         }
         let log_attrs = Self::get_log_attrs(&self.layout);
         debug!("log_attrs len: {}", log_attrs.len());
@@ -1041,9 +1046,12 @@ impl Strings {
 
         self.set_text();
 
-        let log_attrs = Self::get_log_attrs(&self.layout);
-        while self.cursor < log_attrs.len() && log_attrs[self.cursor].is_cursor_position() == 0 {
-            self.cursor += 1;
+        if self.show_plain {
+            // The cursor may have been left in the middle of a grapheme cluster.
+            let log_attrs = Self::get_log_attrs(&self.layout);
+            while self.cursor < self.pass.len && log_attrs[self.cursor].is_cursor_position() == 0 {
+                self.cursor += 1;
+            }
         }
     }
 
