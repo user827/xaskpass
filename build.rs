@@ -1,6 +1,11 @@
 use std::path::{Path, PathBuf};
 
 fn get_git_version() -> Result<String, Box<dyn std::error::Error>> {
+    // Without a repository of its own git would describe one further up, which the package is
+    // only a part of.
+    if !Path::new(".git").exists() {
+        return Err("not a git repository".into());
+    }
     if Path::new(".git/HEAD").exists() {
         println!("cargo:rerun-if-changed=.git/HEAD");
         let head = std::fs::read_to_string(".git/HEAD").unwrap();
