@@ -113,6 +113,11 @@ impl Base {
         self.dirty || self.dirty_blink
     }
 
+    /// An indicator without a size shows nothing: that is how the settings hide it.
+    fn is_hidden(&self) -> bool {
+        self.width <= 0.0 || self.height <= 0.0
+    }
+
     pub fn pass_delete(&mut self) {
         self.key_pressed();
         if self.pass.len > 0 {
@@ -522,6 +527,9 @@ impl Circle {
 
     // TODO
     pub fn repaint(&self, cr: &cairo::Context, background: &super::Pattern) {
+        if self.is_hidden() {
+            return;
+        }
         if self.dirty {
             trace!("indicator dirty");
             self.clear(cr, background);
@@ -533,7 +541,9 @@ impl Circle {
     }
 
     pub fn paint(&self, cr: &cairo::Context) {
-        assert!(self.width != 0.0);
+        if self.is_hidden() {
+            return;
+        }
         cr.save().unwrap();
 
         // calculate coordinates and dimensions inside the borders:
@@ -727,7 +737,7 @@ impl Classic {
 
     // TODO
     pub fn repaint(&self, cr: &cairo::Context, background: &super::Pattern) {
-        if self.dirty {
+        if self.dirty && !self.is_hidden() {
             trace!("indicator dirty");
             self.clear(cr, background);
             self.paint(cr);
@@ -736,7 +746,9 @@ impl Classic {
 
     pub fn paint(&self, cr: &cairo::Context) {
         trace!("paint start");
-        assert!(self.width != 0.0);
+        if self.is_hidden() {
+            return;
+        }
         cr.save().unwrap();
         cr.translate(self.x, self.y);
         cr.set_line_width(self.border_width);
@@ -1194,7 +1206,9 @@ impl Strings {
 
     pub fn paint(&self, cr: &cairo::Context) {
         trace!("strings paint start");
-        assert!(self.width != 0.0);
+        if self.is_hidden() {
+            return;
+        }
         cr.save().unwrap();
         cr.translate(self.x, self.y);
         super::Button::rounded_rectangle(
@@ -1258,6 +1272,9 @@ impl Strings {
         // The cursor can be painted over the indicator, but it goes away only by painting the
         // indicator again. That needs the old one cleared first, or everything which is not
         // opaque gets painted over itself.
+        if self.is_hidden() {
+            return;
+        }
         if self.dirty || (self.dirty_blink && !self.cursor_shown()) {
             trace!("indicator dirty");
             self.clear(cr, background);
