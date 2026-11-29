@@ -882,11 +882,17 @@ impl Dialog {
 
         let metrics = pango_context.metrics(None, None);
         let text_height = f64::from(metrics.ascent() + metrics.descent()) / f64::from(pango::SCALE);
+        // Whole pixels on the screen. The components are laid out in user space, where the scale
+        // gets applied when they are painted.
         let text_height = cr
             .user_to_device_distance(0.0, text_height)
             .expect("cairo user_to_device_distance")
             .1
             .ceil();
+        let text_height = cr
+            .device_to_user_distance(0.0, text_height)
+            .expect("cairo device_to_user_distance")
+            .1;
         debug!("text height: {text_height}");
 
         let label_layout = pango::Layout::new(&pango_context);
