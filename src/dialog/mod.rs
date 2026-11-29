@@ -75,6 +75,8 @@ pub struct Components {
     pango_context: pango::Context,
     buttons: Vec<Button>,
     text_height: f64,
+    /// How wide the dialog can be to fit on the monitor.
+    max_width: f64,
 }
 
 impl Components {
@@ -87,6 +89,14 @@ impl Components {
 
     fn label(&mut self) -> &mut Label {
         &mut self.labels[0]
+    }
+
+    /// Calculates the size of the label. `other_width` is what the layout has beside the label:
+    /// the label is wrapped if it would not fit on the monitor with that.
+    fn calc_label_extents(&mut self, config: &config::Layout, other_width: f64) {
+        let max_width = (self.max_width - other_width).floor().max(1.0) as u32;
+        self.label()
+            .calc_extents(config.text_width, Some(max_width), true);
     }
 
     fn ok(&mut self) -> &mut Button {
@@ -394,9 +404,14 @@ impl DerefMut for Label {
 }
 
 impl Label {
-    pub fn calc_extents(&mut self, textwidth_req: Option<u32>, compact: bool) {
+    pub fn calc_extents(
+        &mut self,
+        textwidth_req: Option<u32>,
+        max_width: Option<u32>,
+        compact: bool,
+    ) {
         match self {
-            Self::TextLabel(l) => l.calc_extents(textwidth_req, compact),
+            Self::TextLabel(l) => l.calc_extents(textwidth_req, max_width, compact),
             Self::ClipboardLabel(..) => {}
         }
     }
@@ -503,7 +518,14 @@ impl TextLabel {
         }
     }
 
-    pub fn calc_extents(&mut self, textwidth_req: Option<u32>, compact: bool) {
+    /// Calculates the size of the label. Text wider than `textwidth_req` is wrapped at about
+    /// that width, and it is never left wider than `max_width`.
+    pub fn calc_extents(
+        &mut self,
+        textwidth_req: Option<u32>,
+        max_width: Option<u32>,
+        compact: bool,
+    ) {
         let mut rect = if compact {
             self.layout.pixel_extents().0
         } else {
@@ -513,6 +535,7 @@ impl TextLabel {
         let mut width: u32 = rect.width().try_into().unwrap();
         let mut height: u32 = rect.height().try_into().unwrap();
 
+        let mut wrap_width = None;
         if let Some(textwidth_req) = textwidth_req {
             if width > textwidth_req {
                 debug!("width: {width} > textwidth_req: {textwidth_req}");
@@ -525,17 +548,34 @@ impl TextLabel {
                         break;
                     }
                 }
-                let adjusted_width = width.max(textwidth_req);
-                debug!("adjusted width: {adjusted_width}");
-                self.layout
-                    .set_width(i32::try_from(adjusted_width).unwrap() * pango::SCALE);
-                self.layout.set_wrap(pango::WrapMode::WordChar);
-                rect = if compact {
-                    self.layout.pixel_extents().0
-                } else {
-                    self.layout.pixel_extents().1
-                };
+                width = width.max(textwidth_req);
+                wrap_width = Some(width);
             }
+        }
+        if let Some(max_width) = max_width {
+            if width > max_width {
+                debug!("width: {width} > max_width: {max_width}");
+                wrap_width = Some(max_width);
+            }
+        }
+        if let Some(wrap_width) = wrap_width {
+            debug!("adjusted width: {wrap_width}");
+            // The widest of the widths which pango takes.
+            let wrap_width = i32::try_from(wrap_width)
+                .unwrap_or(i32::MAX)
+                .min(i32::MAX / pango::SCALE);
+            self.layout.set_width(wrap_width * pango::SCALE);
+            self.layout.set_wrap(pango::WrapMode::WordChar);
+            // A word which is cut must not get a hyphen: it can be a path or a fingerprint, and
+            // the hyphen would look like a part of it.
+            let attrs = pango::AttrList::new();
+            attrs.insert(pango::AttrInt::new_insert_hyphens(false));
+            self.layout.set_attributes(Some(&attrs));
+            rect = if compact {
+                self.layout.pixel_extents().0
+            } else {
+                self.layout.pixel_extents().1
+            };
         }
 
         self.xoff = f64::from(rect.x());
@@ -652,7 +692,7 @@ impl Button {
     }
 
     fn calc_extents(&mut self) {
-        self.label.calc_extents(None, false);
+        self.label.calc_extents(None, None, false);
         self.interior_width = self.label.width + (2.0 * self.horizontal_spacing);
         self.interior_height = self.label.height + (2.0 * self.vertical_spacing);
         self.calc_total_extents();
@@ -855,12 +895,14 @@ pub struct Dialog {
 }
 
 impl Dialog {
+    /// `max_width` is the width of the monitor in pixels.
     #[allow(clippy::too_many_lines)]
     pub fn new(
         config: config::Dialog,
         cr: &cairo::Context,
         label: Option<&str>,
         prompt: Prompt,
+        max_width: u16,
         debug: bool,
     ) -> Result<Self> {
         if let Some(font_file) = config.font_file {
@@ -995,6 +1037,11 @@ impl Dialog {
             text_height,
             labels,
             pango_context,
+            // The components are laid out in user space.
+            max_width: cr
+                .device_to_user_distance(f64::from(max_width), 0.0)
+                .expect("cairo device_to_user_distance")
+                .0,
         };
 
         debug!(

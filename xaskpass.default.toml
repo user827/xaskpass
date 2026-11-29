@@ -48,7 +48,8 @@ layout = 'Center'
 # might result in blurry lines. 'none' to calculate from font height.
 horizontal_spacing = 'none'
 vertical_spacing = 'none'
-# set to 'none' to disable wrapping
+# A label wider than this is wrapped at about this width. With 'none' the label
+# is wrapped only when it would not fit on the monitor.
 text_width = 'none'
 
 [dialog.ok_button]

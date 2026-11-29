@@ -128,6 +128,32 @@ fn get_deadline(conn: &Connection, window: Window) -> Result<u128> {
     Ok(min_cycle_deadline.map_or(8000, |f| (f / 2.0).floor() as u128))
 }
 
+/// The width of the narrowest monitor, as the dialog can show up on any of them. When the
+/// monitors are not known it is the width of the whole screen.
+fn monitor_width(
+    monitors: Option<x11rb::cookie::Cookie<'_, Connection, randr::GetMonitorsReply>>,
+    screen: &xproto::Screen,
+) -> u16 {
+    let width = monitors.and_then(|monitors| match monitors.reply() {
+        Ok(reply) => reply
+            .monitors
+            .iter()
+            .map(|monitor| monitor.width)
+            .filter(|width| *width > 0)
+            .min(),
+        Err(err) => {
+            // A server older than RandR 1.5 does not know the request.
+            debug!("could not get the monitors: {err}");
+            None
+        }
+    });
+    debug!(
+        "monitor width: {width:?}, screen width: {}",
+        screen.width_in_pixels
+    );
+    width.unwrap_or(screen.width_in_pixels)
+}
+
 /// Modified from <https://github.com/psychon/x11rb/blob/master/cairo-example/src/main.rs>
 /// Choose a visual to use. This function tries to find a depth=32 visual and falls back to the
 /// screen's default visual.
@@ -235,6 +261,16 @@ async fn run_xcontext(
         screen.height_in_millimeters, screen.width_in_millimeters
     );
 
+    // Asked for this early so that the answer is there when the dialog gets laid out.
+    let monitors = if conn
+        .extension_information(randr::X11_EXTENSION_NAME)?
+        .is_some()
+    {
+        Some(conn.randr_get_monitors(screen.root, true)?)
+    } else {
+        None
+    };
+
     let (depth, visualid) = if config.depth == 32 {
         choose_visual(conn, screen_num)?
     } else {
@@ -261,6 +297,7 @@ async fn run_xcontext(
         &backbuffer.cr,
         opts.label.as_deref(),
         prompt,
+        monitor_width(monitors, screen),
         opts.debug,
     )?;
     let (window_width, window_height) = dialog.window_size(&backbuffer.cr);

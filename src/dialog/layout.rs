@@ -34,7 +34,7 @@ pub fn bottom_left(
         + components.ok().width
         + components.cancel().width
         + indicator.width;
-    components.label().calc_extents(config.text_width, true);
+    components.calc_label_extents(config, 2.0 * horizontal_spacing);
     let label_area_width = components.label().width + (2.0 * horizontal_spacing);
     let width = label_area_width.max(buttonind_area_width);
     // floor instead of round so these stay within the widths specified above
@@ -71,7 +71,7 @@ pub fn middle_compact(
         + components.ok().width
         + components.cancel().width
         + indicator.width;
-    components.label().calc_extents(config.text_width, true);
+    components.calc_label_extents(config, 2.0 * horizontal_spacing);
     let label_area_width = components.label().width + (2.0 * horizontal_spacing);
     let width = label_area_width.max(buttonind_area_width);
     components.label().x = (width - components.label().width) / 2.0;
@@ -111,13 +111,13 @@ pub fn center(
     let horizontal_spacing: f64 = config.horizontal_spacing(components.text_height);
     let button_area_width =
         (3.0 * horizontal_spacing) + components.ok().width + components.cancel().width;
-    components.label().calc_extents(config.text_width, true);
+    components.calc_label_extents(config, 2.0 * horizontal_spacing);
     let label_area_width = components.label().width + (2.0 * horizontal_spacing);
     let w = label_area_width.max(button_area_width);
     let indicator_spacing = (components.text_height / 4.0).round();
     debug!("layout indicator_spacing: {indicator_spacing}");
     let indicator_label_space = if matches!(indicator, Indicator::Circle(..)) {
-        components.indicator_label().calc_extents(None, false);
+        components.indicator_label().calc_extents(None, None, false);
         components.indicator_label().width + indicator_spacing
     } else {
         0.0
@@ -205,9 +205,9 @@ pub fn top_right(
     // debug!("label() width {}", label().width);
     let h_space = 2.0 * horizontal_spacing;
     indicator.for_width(components.ok().width);
-    components.label().calc_extents(config.text_width, true);
-    let label_area_width =
-        components.label().width + (4.0 * horizontal_spacing) + indicator.width + h_space;
+    let beside_label = (4.0 * horizontal_spacing) + indicator.width + h_space;
+    components.calc_label_extents(config, beside_label);
+    let label_area_width = components.label().width + beside_label;
     // debug!("label() area width {}", label());
     let button_area_width =
         (3.0 * horizontal_spacing) + components.ok().width + components.cancel().width;
@@ -240,7 +240,7 @@ pub fn message(config: &config::Layout, components: &mut Components) -> (f64, f6
             (width + b.width, height.max(b.height), spaces + 1.0)
         });
     let button_area_width = buttons_width + spaces * horizontal_spacing;
-    components.label().calc_extents(config.text_width, true);
+    components.calc_label_extents(config, 2.0 * horizontal_spacing);
     let label_area_width = components.label().width + (2.0 * horizontal_spacing);
     let width = label_area_width.max(button_area_width);
     // floor instead of round so these stay within the widths specified above
