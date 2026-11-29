@@ -935,6 +935,11 @@ impl Dialog {
                 bail!("invalid scale {scale}");
             }
             cr.scale(scale, scale);
+            // Cairo does not take every number, and it would tell that only when it is asked
+            // for something else.
+            if let Err(err) = cr.status() {
+                bail!("invalid scale {scale}: {err}");
+            }
         }
 
         let pango_context = pangocairo::functions::create_context(cr);
