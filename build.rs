@@ -65,6 +65,7 @@ fn main() {
         full_version
     );
 
+    println!("cargo:rerun-if-env-changed=XASKPASS_BUILDDIR");
     let out_path = match std::env::var_os("XASKPASS_BUILDDIR") {
         Some(path) => std::fs::canonicalize(path).unwrap(),
         None => match std::fs::canonicalize("pregen") {
@@ -73,6 +74,7 @@ fn main() {
         },
     };
 
+    println!("cargo:rerun-if-changed=xaskpass.man.in");
     let mut man = std::fs::read_to_string("xaskpass.man.in").unwrap();
     man = man.replace("{VERSION}", &full_version);
     std::fs::write(out_path.join("xaskpass.man"), man).unwrap();
