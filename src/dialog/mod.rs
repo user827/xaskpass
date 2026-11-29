@@ -1556,8 +1556,12 @@ impl Dialog {
             keysyms::XKB_KEY_v if ctrl => {
                 xcontext.paste_clipboard()?;
             }
-            keysyms::XKB_KEY_Left => indicator.move_visually(indicator::Direction::Left, ctrl),
-            keysyms::XKB_KEY_Right => indicator.move_visually(indicator::Direction::Right, ctrl),
+            keysyms::XKB_KEY_Left | keysyms::XKB_KEY_KP_Left => {
+                indicator.move_visually(indicator::Direction::Left, ctrl);
+            }
+            keysyms::XKB_KEY_Right | keysyms::XKB_KEY_KP_Right => {
+                indicator.move_visually(indicator::Direction::Right, ctrl);
+            }
             keysyms::XKB_KEY_Insert if shift => {
                 xcontext.paste_primary()?;
             }
