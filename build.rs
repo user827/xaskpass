@@ -6,25 +6,38 @@ fn get_git_version() -> Result<String, Box<dyn std::error::Error>> {
     if !Path::new(".git").exists() {
         return Err("not a git repository".into());
     }
-    if Path::new(".git/HEAD").exists() {
-        println!("cargo:rerun-if-changed=.git/HEAD");
-        let head = std::fs::read_to_string(".git/HEAD").unwrap();
-        // A detached HEAD holds a bare commit hash instead of `ref: <branch>`.
-        if let Some(branch) = head.strip_prefix("ref:") {
-            let branch = format!(".git/{}", branch.trim());
-            // A packed ref has no file of its own, and cargo considers a missing path as always
-            // changed. The next commit creates the file again somewhere below refs/heads.
-            if Path::new(&branch).exists() {
-                println!("cargo:rerun-if-changed={branch}");
-            } else {
-                println!("cargo:rerun-if-changed=.git/refs/heads");
-            }
+    let dirs = std::process::Command::new("git")
+        .args(["rev-parse", "--git-dir", "--git-common-dir"])
+        .output()?;
+    let dirs = String::from_utf8(dirs.stdout)?;
+    let mut dirs = dirs.lines().map(Path::new);
+    // `.git` is not always the repository. A linked worktree has a HEAD of its own somewhere else
+    // and shares the refs with the other worktrees.
+    let git_dir = dirs.next().ok_or("no git dir")?;
+    let common_dir = dirs.next().ok_or("no common git dir")?;
+
+    let head = git_dir.join("HEAD");
+    println!("cargo:rerun-if-changed={}", head.display());
+    let head = std::fs::read_to_string(head)?;
+    // A detached HEAD holds a bare commit hash instead of `ref: <branch>`.
+    if let Some(branch) = head.strip_prefix("ref:") {
+        let branch = common_dir.join(branch.trim());
+        // A packed ref has no file of its own, and cargo considers a missing path as always
+        // changed. The next commit creates the file again somewhere below refs/heads.
+        if branch.exists() {
+            println!("cargo:rerun-if-changed={}", branch.display());
+        } else {
+            println!(
+                "cargo:rerun-if-changed={}",
+                common_dir.join("refs/heads").display()
+            );
         }
-        // The version also changes when the commit gets tagged.
-        for path in [".git/packed-refs", ".git/refs/tags"] {
-            if Path::new(path).exists() {
-                println!("cargo:rerun-if-changed={path}");
-            }
+    }
+    // The version also changes when the commit gets tagged.
+    for name in ["packed-refs", "refs/tags"] {
+        let path = common_dir.join(name);
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
         }
     }
     let git_version = std::process::Command::new("git").arg("describe").output()?;
