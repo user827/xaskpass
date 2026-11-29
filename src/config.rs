@@ -63,6 +63,25 @@ where
     }
 }
 
+/// Deserializes a flattened enum which is tagged with the key `tag`. A derived one needs the tag
+/// to be there. Here the variant `default` is used without it, as every other setting has
+/// a default too.
+fn tagged_or_default<'de, T, D>(
+    deserializer: D,
+    tag: &str,
+    default: &str,
+) -> std::result::Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let mut table = toml::Table::deserialize(deserializer)?;
+    if !table.contains_key(tag) {
+        table.insert(tag.into(), Value::String(default.into()));
+    }
+    T::deserialize(Value::Table(table)).map_err(serde::de::Error::custom)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Rgba {
     pub red: u8,
@@ -547,7 +566,16 @@ pub struct IndicatorStrings {
     pub radius_x: f64,
     pub radius_y: f64,
     #[serde(flatten)]
+    #[serde(deserialize_with = "string_type")]
     pub strings: StringType,
+}
+
+fn string_type<'de, D>(deserializer: D) -> std::result::Result<StringType, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    // The same as in the default of `IndicatorStrings`.
+    tagged_or_default(deserializer, "strings", "Asterisk")
 }
 
 impl Default for IndicatorStrings {
@@ -586,9 +614,17 @@ pub enum IndicatorType {
 pub struct Indicator {
     #[serde(flatten)]
     pub common: IndicatorCommon,
-    #[serde(rename = "type")]
     #[serde(flatten)]
+    #[serde(deserialize_with = "indicator_type")]
     pub indicator_type: IndicatorType,
+}
+
+fn indicator_type<'de, D>(deserializer: D) -> std::result::Result<IndicatorType, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    // The same as in the default of `Indicator`.
+    tagged_or_default(deserializer, "type", "Circle")
 }
 
 impl Default for Indicator {
@@ -655,5 +691,88 @@ impl Default for Asterisk {
             min_count: 10,
             max_count: 20,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(toml: &str) -> Config {
+        toml::from_str(toml).unwrap()
+    }
+
+    #[test]
+    fn default_file_is_the_default() {
+        let config = parse(include_str!("../xaskpass.default.toml"));
+        let default = toml::to_string_pretty(&Config::default()).unwrap();
+        assert_eq!(toml::to_string_pretty(&config).unwrap(), default);
+        // What --gen-config prints can be read back.
+        assert_eq!(toml::to_string_pretty(&parse(&default)).unwrap(), default);
+    }
+
+    #[test]
+    fn indicator_type_can_be_left_out() {
+        let config = parse("[dialog.indicator]\nblink = false");
+        assert!(!config.dialog.indicator.common.blink);
+        assert!(matches!(
+            (
+                config.dialog.indicator.indicator_type,
+                Indicator::default().indicator_type
+            ),
+            (IndicatorType::Circle { .. }, IndicatorType::Circle { .. })
+        ));
+
+        let config = parse("[dialog.indicator.classic]\nmax_count = 5");
+        assert!(matches!(
+            config.dialog.indicator.indicator_type,
+            IndicatorType::Circle { .. }
+        ));
+    }
+
+    #[test]
+    fn indicator_type_is_followed() {
+        let config = parse("[dialog.indicator]\ntype = 'Classic'\nblink = false");
+        assert!(!config.dialog.indicator.common.blink);
+        assert!(matches!(
+            config.dialog.indicator.indicator_type,
+            IndicatorType::Classic { .. }
+        ));
+
+        let config = parse(
+            "[dialog.indicator]\ntype = 'Classic'\n[dialog.indicator.classic]\nmax_count = 5",
+        );
+        let IndicatorType::Classic { classic } = config.dialog.indicator.indicator_type else {
+            panic!("not classic");
+        };
+        assert_eq!(classic.max_count, 5);
+
+        assert!(toml::from_str::<Config>("[dialog.indicator]\ntype = 'Square'").is_err());
+    }
+
+    #[test]
+    fn strings_type_can_be_left_out() {
+        let strings = |toml: &str| {
+            let IndicatorType::Strings { strings } = parse(toml).dialog.indicator.indicator_type
+            else {
+                panic!("not strings");
+            };
+            strings
+        };
+        let asterisk =
+            |strings: &IndicatorStrings| matches!(strings.strings, StringType::Asterisk { .. });
+        assert!(asterisk(&IndicatorStrings::default()));
+        assert!(asterisk(&strings("[dialog.indicator]\ntype = 'Strings'")));
+
+        let radius = strings(
+            "[dialog.indicator]\ntype = 'Strings'\n[dialog.indicator.strings]\nradius_x = 8",
+        );
+        assert!(asterisk(&radius));
+        assert!((radius.radius_x - 8.0).abs() < f64::EPSILON);
+
+        let disco = strings(
+            "[dialog.indicator]\ntype = 'Strings'\n[dialog.indicator.strings]\nstrings = 'Disco'",
+        );
+        assert!(matches!(disco.strings, StringType::Disco { .. }));
     }
 }
