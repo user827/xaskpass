@@ -1368,9 +1368,10 @@ impl Dialog {
 
         let buf = Self::get_secure_utf8_do(xcontext.keyboard(), key, composed);
         let s = unsafe { std::str::from_utf8_unchecked(buf.unsecure()) };
-        if !s.is_empty() {
+        // Keys without a binding above, like Tab, Delete and Ctrl+A, translate to ASCII control
+        // characters. Those are not meant to be typed into the passphrase.
+        if !s.is_empty() && !s.chars().any(char::is_control) {
             self.indicator.pass_insert(s, false);
-            return Ok(Action::Nothing);
         }
         Ok(Action::Nothing)
     }
