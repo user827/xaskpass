@@ -25,6 +25,10 @@ use crate::secret::SecBuf;
 pub mod indicator;
 pub mod layout;
 
+/// A longer input timeout is cut to this. Nobody waits for it, and the time it ends at can
+/// always be counted.
+const MAX_INPUT_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Nothing,
@@ -1090,7 +1094,8 @@ impl Dialog {
             mouse_middle_pressed: false,
             background: config.background.into(),
             background_original: config.background,
-            input_timeout_duration: input_timeout.map(Duration::from_secs),
+            input_timeout_duration: input_timeout
+                .map(|timeout| Duration::from_secs(timeout).min(MAX_INPUT_TIMEOUT)),
             input_timeout: None,
             debug,
             button_pressed: false,
