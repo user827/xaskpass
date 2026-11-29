@@ -15,7 +15,7 @@ rejected as a whole.
 
 The following keystrokes work as expected:
 .TP
-[Backspace]
+[Backspace] [Ctrl+h]
 Erase previous character
 .TP
 [Ctrl+u]
