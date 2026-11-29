@@ -1027,7 +1027,7 @@ impl Dialog {
                         config.indicator.common,
                         circle,
                         text_height,
-                    )),
+                    )?),
                 })
             } else {
                 None

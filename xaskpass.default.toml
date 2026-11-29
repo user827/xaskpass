@@ -170,7 +170,9 @@ element_width = 'none'
 diameter = 'none'
 light_up = true
 rotate = true
+# How much is rotated in the first frame, in radians. Has to be more than 0.
 rotation_speed_start = 0.10
+# What the speed is multiplied with after every frame. Has to be at least 1.
 rotation_speed_gain = 1.05
 # angle in radians
 spacing_angle = 0.5

@@ -9,6 +9,7 @@ use rand::seq::SliceRandom as _;
 use tokio::time::{sleep, Instant, Sleep};
 
 use super::Pattern;
+use crate::bail;
 use crate::config;
 use crate::errors::Result;
 use crate::secret::{Passphrase, SecBuf};
@@ -359,7 +360,21 @@ impl Circle {
         config: config::IndicatorCommon,
         circle: config::IndicatorCircle,
         text_height: f64,
-    ) -> Self {
+    ) -> Result<Self> {
+        // With these the rotation would never get to its end, and the dialog would be painted
+        // again and again for as long as it is open.
+        if circle.rotate {
+            if circle.indicator_count == 0 {
+                bail!("invalid indicator_count 0: it has to be at least 1");
+            }
+            let (start, gain) = (circle.rotation_speed_start, circle.rotation_speed_gain);
+            if start.is_nan() || start <= 0.0 {
+                bail!("invalid rotation_speed_start {start}: it has to be more than 0");
+            }
+            if gain.is_nan() || gain < 1.0 {
+                bail!("invalid rotation_speed_gain {gain}: it has to be at least 1");
+            }
+        }
         let diameter = circle
             .diameter
             .unwrap_or_else(|| (text_height * 3.0).round());
@@ -378,7 +393,7 @@ impl Circle {
             .spacing_angle
             .min(2.0 * std::f64::consts::PI / f64::from(indicator_count));
         let frame_increment_start = circle.rotation_speed_start;
-        Self {
+        Ok(Self {
             base,
             indicator_count,
             inner_radius,
@@ -395,7 +410,7 @@ impl Circle {
             oldlen: 0,
             old_timestamp: None,
             paint_pending: false,
-        }
+        })
     }
 
     pub fn pass_delete(&mut self) {
