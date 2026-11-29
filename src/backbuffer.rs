@@ -282,7 +282,7 @@ impl<'a> XcbSurface<'a> {
         height: u16,
     ) -> Result<Self> {
         let pixmap = PixmapWrapper::create_pixmap(conn, depth, drawable, width, height)?;
-        let surface = Self::create(conn, pixmap.pixmap(), visual_type, width, height);
+        let surface = Self::create(conn, pixmap.pixmap(), visual_type, width, height)?;
 
         Ok(Self {
             conn,
@@ -301,7 +301,7 @@ impl<'a> XcbSurface<'a> {
         visual_type: &xproto::Visualtype,
         width: u16,
         height: u16,
-    ) -> cairo::XCBSurface {
+    ) -> Result<cairo::XCBSurface> {
         let cairo_conn =
             unsafe { cairo::XCBConnection::from_raw_none(conn.get_raw_xcb_connection().cast()) };
         let mut xcb_visualtype: xcb_visualtype_t = (*visual_type).into();
@@ -310,14 +310,20 @@ impl<'a> XcbSurface<'a> {
         };
         let cairo_drawable = cairo::XCBDrawable(drawable);
         trace!("creating cairo::XCBSurface {width}, {height}");
-        cairo::XCBSurface::create(
+        // Cairo does not draw with every visual, for example with one of 8 bits and a colormap.
+        Ok(cairo::XCBSurface::create(
             &cairo_conn,
             &cairo_drawable,
             &cairo_visual,
             width.into(),
             height.into(),
         )
-        .unwrap()
+        .with_context(|| {
+            format!(
+                "cairo cannot draw with the visual {} of the screen",
+                visual_type.visual_id
+            )
+        })?)
     }
 
     pub fn resize(&mut self, width: u16, height: u16) -> Result<bool> {
