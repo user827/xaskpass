@@ -406,6 +406,9 @@ impl<'a> XContext<'a> {
                         err.into_bytes().zeroize();
                     }
                     Ok(mut val) => {
+                        // Like typed input, the passphrase takes no control characters. A NUL
+                        // cannot even be shown, and a copied line often ends in a newline.
+                        val.retain(|c| !c.is_control());
                         dialog.indicator.pass_insert(&val, true);
                         val.zeroize();
                     }
