@@ -604,18 +604,19 @@ fn run() -> i32 {
     let startup_time = Instant::now();
 
     let cfg_loader = config::Loader::new();
+    // The home directory is not always known, for example when the user has no entry in passwd
+    // and HOME is not set. Then only the system directories are searched.
+    let config_files: Vec<String> = cfg_loader
+        .xdg_dirs
+        .get_config_home()
+        .into_iter()
+        .chain(cfg_loader.xdg_dirs.get_config_dirs())
+        .map(|dir| dir.join(format!("{NAME}.toml")).display().to_string())
+        .collect();
     let mut help = format!(
-        "CONFIGURATION FILE:\n    defaults: {}{}.toml",
-        cfg_loader
-            .xdg_dirs
-            .get_config_home()
-            .expect("config home")
-            .display(),
-        NAME,
+        "CONFIGURATION FILE:\n    defaults: {}",
+        config_files.join(",\n              ")
     );
-    for d in cfg_loader.xdg_dirs.get_config_dirs() {
-        write!(help, ",\n              {}/{}.toml", d.display(), NAME).expect("write");
-    }
     write!(
         help,
         "\n\nENVIRONMENT:\n    {}: 'confirm' to ask only yes or no,\n    {:width$}  'none' to only show the label",
