@@ -1343,10 +1343,11 @@ impl Dialog {
             }
         }
 
-        let ctrl = xcontext.keyboard().mod_name_is_active(
-            keyboard::names::XKB_MOD_NAME_CTRL,
-            keyboard::xkb_state_component::XKB_STATE_MODS_EFFECTIVE,
-        );
+        let ctrl = keyboard.key_has_ctrl(key);
+        // The shortcuts with a letter have to work in the layouts which do not have the letter.
+        if ctrl && !composed {
+            key_sym = keyboard.key_get_shortcut_sym(key);
+        }
 
         let mut matched = true;
         let mut action = Action::Nothing;
@@ -1391,11 +1392,16 @@ impl Dialog {
         if matched {
             return Ok(action);
         }
+        if ctrl {
+            // Not a shortcut we have. The key must not type anything either: a layout without
+            // Latin letters would give its own letter instead of a control character.
+            return Ok(Action::Nothing);
+        }
 
         let buf = Self::get_secure_utf8_do(xcontext.keyboard(), key, composed);
         let s = unsafe { std::str::from_utf8_unchecked(buf.unsecure()) };
-        // Keys without a binding above, like Tab and Ctrl+A, translate to ASCII control
-        // characters. Those are not meant to be typed into the passphrase.
+        // Keys without a binding above, like Tab, translate to ASCII control characters. Those
+        // are not meant to be typed into the passphrase.
         if !s.is_empty() && !s.chars().any(char::is_control) {
             self.indicator.pass_insert(s, false);
         }

@@ -154,6 +154,16 @@ impl<'a> Keyboard<'a> {
         }
     }
 
+    /// Tells if Ctrl is held for a shortcut with the key.
+    pub fn key_has_ctrl(&self, key: Keycode) -> bool {
+        unsafe { state_key_has_ctrl(self.state, key) }
+    }
+
+    /// The keysym of the key which the shortcuts with a letter are matched against.
+    pub fn key_get_shortcut_sym(&self, key: Keycode) -> Keysym {
+        unsafe { state_key_get_shortcut_sym(self.state, key) }
+    }
+
     pub fn update_mask(&mut self, ev: &xkb_x11::StateNotifyEvent) {
         trace!("update mask");
         unsafe {
@@ -201,6 +211,49 @@ impl<'a> Keyboard<'a> {
             _ => pango::Direction::Neutral,
         }
     }
+}
+
+/// Tells if Ctrl is active and the layout does not use it to choose what the key types.
+unsafe fn state_key_has_ctrl(state: *mut ffi::xkb_state, key: Keycode) -> bool {
+    let keymap = ffi::xkb_state_get_keymap(state);
+    let ctrl = ffi::xkb_keymap_mod_get_index(keymap, names::XKB_MOD_NAME_CTRL.as_ptr().cast());
+    ctrl != ffi::XKB_MOD_INVALID
+        && ffi::xkb_state_mod_index_is_active(
+            state,
+            ctrl,
+            xkb_state_component::XKB_STATE_MODS_EFFECTIVE,
+        ) == 1
+        && ffi::xkb_state_mod_index_is_consumed(state, key, ctrl) != 1
+}
+
+/// The keysym of the key in the active layout, or when that is not an ASCII one, the ASCII
+/// keysym the key has in another layout. The shortcuts are bound to Latin letters, which a
+/// Cyrillic or a Greek layout does not have. xkbcommon finds the control characters the same
+/// way.
+unsafe fn state_key_get_shortcut_sym(state: *mut ffi::xkb_state, key: Keycode) -> Keysym {
+    let sym = ffi::xkb_state_key_get_one_sym(state, key);
+    if sym <= 0x7f {
+        return sym;
+    }
+    let keymap = ffi::xkb_state_get_keymap(state);
+    for layout in 0..ffi::xkb_keymap_num_layouts_for_key(keymap, key) {
+        let level = ffi::xkb_state_key_get_level(state, key, layout);
+        if level == ffi::XKB_LEVEL_INVALID {
+            continue;
+        }
+        let mut syms = std::ptr::null();
+        let count = ffi::xkb_keymap_key_get_syms_by_level(
+            keymap,
+            key,
+            layout,
+            level,
+            std::ptr::addr_of_mut!(syms),
+        );
+        if count == 1 && *syms <= 0x7f {
+            return *syms;
+        }
+    }
+    sym
 }
 
 impl Drop for Keyboard<'_> {
@@ -293,5 +346,79 @@ impl Drop for Compose {
     fn drop(&mut self) {
         debug!("dropping compose");
         unsafe { ffi::xkb_compose_state_unref(self.state) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The evdev keycodes of the keys which have U and Return in the US layout.
+    const KEY_U: Keycode = 30;
+    const KEY_RETURN: Keycode = 36;
+
+    /// Runs `test` with the state of a keyboard which has the layouts and Ctrl held.
+    fn with_ctrl_held<T>(layouts: &CStr, test: impl FnOnce(*mut ffi::xkb_state) -> T) -> T {
+        unsafe {
+            let context = ffi::xkb_context_new(ffi::xkb_context_flags::XKB_CONTEXT_NO_FLAGS);
+            assert!(!context.is_null());
+            let names = ffi::xkb_rule_names {
+                rules: c"evdev".as_ptr(),
+                model: c"pc105".as_ptr(),
+                layout: layouts.as_ptr(),
+                variant: std::ptr::null(),
+                options: std::ptr::null(),
+            };
+            let keymap = ffi::xkb_keymap_new_from_names(
+                context,
+                &raw const names,
+                ffi::xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
+            );
+            assert!(!keymap.is_null(), "keymap for {layouts:?}");
+            let state = ffi::xkb_state_new(keymap);
+            assert!(!state.is_null());
+            let ctrl =
+                ffi::xkb_keymap_mod_get_index(keymap, names::XKB_MOD_NAME_CTRL.as_ptr().cast());
+            ffi::xkb_state_update_mask(state, 1 << ctrl, 0, 0, 0, 0, 0);
+            let ret = test(state);
+            ffi::xkb_state_unref(state);
+            ffi::xkb_keymap_unref(keymap);
+            ffi::xkb_context_unref(context);
+            ret
+        }
+    }
+
+    fn shortcut_sym(layouts: &CStr, key: Keycode) -> Keysym {
+        with_ctrl_held(layouts, |state| unsafe {
+            state_key_get_shortcut_sym(state, key)
+        })
+    }
+
+    #[test]
+    fn shortcut_sym_of_latin_layout() {
+        assert_eq!(shortcut_sym(c"us", KEY_U), keysyms::XKB_KEY_u);
+    }
+
+    #[test]
+    fn shortcut_sym_from_another_layout() {
+        assert_eq!(shortcut_sym(c"ru,us", KEY_U), keysyms::XKB_KEY_u);
+        assert_eq!(shortcut_sym(c"gr,us", KEY_U), keysyms::XKB_KEY_u);
+    }
+
+    #[test]
+    fn shortcut_sym_without_latin_layout() {
+        assert_eq!(shortcut_sym(c"ru", KEY_U), keysyms::XKB_KEY_Cyrillic_ghe);
+    }
+
+    #[test]
+    fn shortcut_sym_of_other_than_letter() {
+        assert_eq!(shortcut_sym(c"ru,us", KEY_RETURN), keysyms::XKB_KEY_Return);
+    }
+
+    #[test]
+    fn ctrl_is_held() {
+        assert!(with_ctrl_held(c"ru", |state| unsafe {
+            state_key_has_ctrl(state, KEY_U)
+        }));
     }
 }
