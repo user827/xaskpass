@@ -20,6 +20,14 @@ use crate::Connection;
 /// How long the owner of a selection is waited for before another paste can be tried.
 const XSEL_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// A selection the owner has been asked for.
+struct XselRequest {
+    selection: xproto::Atom,
+    /// The property of the dialog window where the owner is to store the selection.
+    property: xproto::Atom,
+    started: Instant,
+}
+
 enum State {
     Continue,
     Ready,
@@ -48,7 +56,12 @@ pub struct XContext<'a> {
     config: Config<'a>,
     keyboard_grabbed: bool,
     first_expose_received: bool,
-    xsel_requested: Option<Instant>,
+    xsel_request: Option<XselRequest>,
+    /// Properties no request is using.
+    xsel_free: Vec<xproto::Atom>,
+    /// Properties of the requests which were given up. Their owners can still store a selection
+    /// there, so they cannot be used for another request before that.
+    xsel_abandoned: Vec<xproto::Atom>,
     xfd_eagain: bool,
     xcb_events_queued_maybe: bool,
     x_unflushed_count: u32,
@@ -94,11 +107,14 @@ impl<'a> XContext<'a> {
                     | xfixes::SelectionEventMask::SELECTION_CLIENT_CLOSE,
             )?;
         }
+        let xsel_free = vec![config.atoms.XSEL_DATA];
         Ok(Self {
             config,
             keyboard_grabbed: false,
             first_expose_received: false,
-            xsel_requested: None,
+            xsel_request: None,
+            xsel_free,
+            xsel_abandoned: Vec::new(),
             xfd_eagain: false,
             xcb_events_queued_maybe: true, // assume there are to be safe
             x_unflushed_count: 0,
@@ -252,24 +268,131 @@ impl<'a> XContext<'a> {
     }
 
     fn convert_selection(&mut self, selection: xproto::Atom) -> Result<()> {
-        if let Some(requested) = self.xsel_requested {
+        if let Some(request) = &self.xsel_request {
             // The owner of the selection might never answer. That must not disable pasting for
             // good.
-            if requested.elapsed() < XSEL_TIMEOUT {
+            if request.started.elapsed() < XSEL_TIMEOUT {
                 warn!("xsel already in progress");
                 return Ok(());
             }
             warn!("previous xsel request timed out");
+            // The owner might answer after all. With a property of its own the late answer
+            // cannot be taken for the answer to the new request.
+            self.xsel_abandoned.push(request.property);
+            self.xsel_request = None;
         }
+        let property = if let Some(property) = self.xsel_free.pop() {
+            property
+        } else {
+            // Every property is in one of the lists, so the name is not in use.
+            let name = format!("XSEL_DATA_{}", self.xsel_abandoned.len());
+            self.conn()
+                .intern_atom(false, name.as_bytes())?
+                .reply()?
+                .atom
+        };
         self.conn().convert_selection(
             self.config.window.window(),
             selection,
             self.config.atoms.UTF8_STRING,
-            self.config.atoms.XSEL_DATA,
+            property,
             x11rb::CURRENT_TIME,
         )?;
-        self.xsel_requested = Some(Instant::now());
+        self.xsel_request = Some(XselRequest {
+            selection,
+            property,
+            started: Instant::now(),
+        });
         Ok(())
+    }
+
+    /// Reads the selection a `SelectionNotify` tells about. Only the answer to the request in
+    /// progress is accepted, as anyone can send the event and an owner can answer a request which
+    /// was already given up.
+    fn read_selection(&mut self, sn: &xproto::SelectionNotifyEvent) -> Result<Option<Vec<u8>>> {
+        let window = self.config.window.window();
+        if sn.requestor != window {
+            warn!("selection notify for another window");
+            return Ok(None);
+        }
+        if sn.property == x11rb::NONE {
+            // The owner refused. The event does not tell the property of the request.
+            match self.xsel_request.take() {
+                Some(request) if request.selection == sn.selection => {
+                    warn!("invalid selection");
+                    if self.xsel_abandoned.is_empty() {
+                        self.xsel_free.push(request.property);
+                    } else {
+                        // This can be the refusal of an abandoned request for the same selection.
+                        self.xsel_abandoned.push(request.property);
+                    }
+                }
+                request => {
+                    debug!("selection refused but it is not waited for");
+                    self.xsel_request = request;
+                }
+            }
+            return Ok(None);
+        }
+        let waited = self.xsel_request.as_ref().map(|request| request.property);
+        if waited != Some(sn.property) {
+            if let Some(i) = self
+                .xsel_abandoned
+                .iter()
+                .position(|property| *property == sn.property)
+            {
+                debug!("discarding the answer to an abandoned selection request");
+                // Asking for no data tells the type without reading the selection.
+                let reply = self
+                    .conn()
+                    .get_property(
+                        false,
+                        window,
+                        sn.property,
+                        xproto::GetPropertyType::ANY,
+                        0,
+                        0,
+                    )?
+                    .reply()?;
+                // Deleting an INCR property would ask the owner to start sending the data.
+                if reply.type_ != self.config.atoms.INCR {
+                    self.conn().delete_property(window, sn.property)?;
+                    self.xsel_abandoned.swap_remove(i);
+                    self.xsel_free.push(sn.property);
+                }
+            } else {
+                warn!("got selection notify but xsel not in progress");
+            }
+            return Ok(None);
+        }
+        self.xsel_request = None;
+        let selection = self
+            .conn()
+            .get_property(
+                false,
+                window,
+                sn.property,
+                xproto::GetPropertyType::ANY,
+                0,
+                u32::MAX,
+            )?
+            .reply()?;
+        // TODO
+        if selection.type_ == self.config.atoms.INCR {
+            warn!("Selection too big and INCR selection not implemented");
+            // Deleting the property would ask the owner to start sending the data, and it does
+            // that also when the property gets deleted after another request used it.
+            self.xsel_abandoned.push(sn.property);
+            return Ok(None);
+        }
+        // Do not leave the selection readable on the window.
+        self.conn().delete_property(window, sn.property)?;
+        self.xsel_free.push(sn.property);
+        if selection.format != 8 {
+            warn!("invalid selection format {}", selection.format);
+            return Ok(None);
+        }
+        Ok(Some(selection.value))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -371,39 +494,10 @@ impl<'a> XContext<'a> {
                 }
             }
             Event::SelectionNotify(sn) => {
-                if self.xsel_requested.is_none() {
-                    warn!("got selection notify but xsel not in progress");
-                }
-                if sn.property == x11rb::NONE {
-                    warn!("invalid selection");
-                    self.xsel_requested = None;
+                let Some(value) = self.read_selection(&sn)? else {
                     return Ok(State::Continue);
-                }
-                let selection = self
-                    .conn()
-                    .get_property(
-                        false,
-                        sn.requestor,
-                        sn.property,
-                        xproto::GetPropertyType::ANY,
-                        0,
-                        u32::MAX,
-                    )?
-                    .reply()?;
-                self.xsel_requested = None;
-                // TODO
-                // Deleting an INCR property would ask the owner to start sending the data.
-                if selection.type_ == self.config.atoms.INCR {
-                    warn!("Selection too big and INCR selection not implemented");
-                    return Ok(State::Continue);
-                }
-                // Do not leave the selection readable on the window.
-                self.conn().delete_property(sn.requestor, sn.property)?;
-                if selection.format != 8 {
-                    warn!("invalid selection format {}", selection.format);
-                    return Ok(State::Continue);
-                }
-                match String::from_utf8(selection.value) {
+                };
+                match String::from_utf8(value) {
                     Err(err) => {
                         warn!("selection is not valid utf8: {err}");
                         err.into_bytes().zeroize();
