@@ -207,6 +207,8 @@ impl<'a> Backbuffer<'a> {
             return Ok(());
         }
         self.serial = self.get_next_serial();
+        // The pixmap must be copied. A flipped pixmap stays in use until the next one replaces
+        // it, and as there is only one, it would never get idle to be painted again.
         self.conn.present_pixmap(
             self.window,
             self.surface.pixmap(),
@@ -218,7 +220,7 @@ impl<'a> Backbuffer<'a> {
             0,                            // target_crtc
             0,                            // wait_fence
             0,                            // idle_fence
-            present::Option::NONE.into(), // options
+            present::Option::COPY.into(), // options, see above
             0,                            // target_msc
             0,   // divisor, if 0, the presentation occus after the current field
             0,   // remainder
