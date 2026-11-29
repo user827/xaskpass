@@ -141,7 +141,7 @@ border_color_focused = '#5294e2'
 border_color_rejected = '#f04a50'
 indicator_color = '#d3d8e2'
 indicator_color_stop = 'none'
-# only implemented for circle for now
+# the classic indicator has no cursor to blink
 blink = true
 # One of 'Classic', 'Circle' or 'Strings'
 type = 'Circle'
@@ -159,7 +159,7 @@ element_height = 'none'
 element_width = 'none'
 
 [dialog.indicator.circle]
-# 'none' to derive from text width
+# 'none' to derive from text height
 diameter = 'none'
 light_up = true
 rotate = true
