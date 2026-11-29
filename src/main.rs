@@ -306,6 +306,9 @@ async fn run_xcontext(
     )?;
     let (window_width, window_height) = dialog.window_size(&backbuffer.cr);
     debug!("window width: {window_width}, height: {window_height}");
+    if window_width == 0 || window_height == 0 {
+        bail!("the dialog would have no size: the scale, a spacing or a width might not be valid");
+    }
     if window_width > backbuffer::MAX_SIZE || window_height > backbuffer::MAX_SIZE {
         bail!(
             "the dialog would be larger than {0}x{0} pixels: the label might be too long",
