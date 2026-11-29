@@ -1,4 +1,4 @@
-use std::cmp::{max, min};
+use std::cmp::{max, min, Ordering};
 use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::time::Duration;
@@ -994,10 +994,19 @@ impl Strings {
                 0,
                 direction.into(),
             );
-            if new_cursor.0 != i32::MAX && new_cursor.0 != -1 {
-                self.cursor_chars(new_cursor.0, new_cursor.1)
-            } else {
+            if new_cursor.0 == i32::MAX || new_cursor.0 == -1 {
                 return;
+            }
+            let layout_cursor = self.layout_chars(new_cursor.0, new_cursor.1);
+            if self.show_plain {
+                layout_cursor
+            } else {
+                // Step over one password character however many characters represent it.
+                match layout_cursor.cmp(&(self.cursor * self.chars_per_pass_char())) {
+                    Ordering::Less => self.cursor - 1,
+                    Ordering::Equal => self.cursor,
+                    Ordering::Greater => self.cursor + 1,
+                }
             }
         };
         debug!("move cursor {} -> {}", self.cursor, new_cursor);
@@ -1007,7 +1016,18 @@ impl Strings {
         }
     }
 
-    fn cursor_chars(&self, idx: i32, trailing: i32) -> usize {
+    /// How many characters of the layout text represent one character of the password.
+    fn chars_per_pass_char(&self) -> usize {
+        match &self.content {
+            StringType::Asterisk(asterisk) if !self.show_plain => {
+                asterisk.characters.chars().count().max(1)
+            }
+            _ => 1,
+        }
+    }
+
+    /// Converts a byte index and trailing count of the layout text into a character index of it.
+    fn layout_chars(&self, idx: i32, trailing: i32) -> usize {
         assert!(self.content.use_cursor() || self.show_plain);
         let gs = self.layout.text();
         let s = gs.as_str();
@@ -1020,10 +1040,25 @@ impl Strings {
         f.0 + usize::try_from(trailing).unwrap()
     }
 
+    /// Converts a position in the layout text into the nearest cursor position in the password.
+    fn cursor_chars(&self, idx: i32, trailing: i32) -> usize {
+        let per_char = self.chars_per_pass_char();
+        min(
+            (self.layout_chars(idx, trailing) + per_char / 2) / per_char,
+            self.pass.len,
+        )
+    }
+
+    /// Converts a cursor position in the password into a byte index of the layout text.
     fn cursor_bytes(&self, cursor: usize) -> i32 {
         assert!(self.content.use_cursor() || self.show_plain);
         if cursor == 0 {
             return 0;
+        }
+        if !self.show_plain {
+            if let StringType::Asterisk(asterisk) = &self.content {
+                return i32::try_from(cursor * asterisk.characters.len()).unwrap();
+            }
         }
         let gs = self.layout.text();
         let s = gs.as_str();
