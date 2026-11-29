@@ -199,11 +199,9 @@ fn find_xcb_visualtype(conn: &Connection, visual_id: u32) -> Option<xproto::Visu
 async fn run_xcontext(
     config: config::Config,
     opts: Opts,
+    prompt: Prompt,
     startup_time: Instant,
 ) -> Result<Option<Answer>> {
-    let prompt = Prompt::from_hint(std::env::var_os(Prompt::ENV).as_deref());
-    debug!("prompt: {prompt:?}");
-
     let (conn, screen_num) = XCBConnection::connect(None).context("X11 connect")?;
     // SAFETY: the connection owns its file descriptor and keeps it open and unchanged for as
     // long as it lives, and `xfd` owns the connection until both are dropped together.
@@ -615,6 +613,9 @@ fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) ->
     //debug!("string locale: {}", locale_os.to_string_lossy());
     dialog::set_locale_from_env().context("set_locale_from_env")?;
 
+    let prompt = Prompt::from_hint(std::env::var_os(Prompt::ENV).as_deref());
+    debug!("prompt: {prompt:?}");
+
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -638,9 +639,14 @@ fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) ->
                 info!("got sighup");
             }
             _ = sigterm.recv() => {
-                info!("got sigterm");
+                if prompt == Prompt::Notify {
+                    // This is how the one who shows a notification takes it away.
+                    debug!("got sigterm");
+                } else {
+                    info!("got sigterm");
+                }
             }
-            ret = run_xcontext(config, opts, startup_time) => {
+            ret = run_xcontext(config, opts, prompt, startup_time) => {
                 match ret? {
                     Some(Answer::Passphrase(pass)) => {
                         // The reader can be gone already.
