@@ -10,6 +10,9 @@ xaskpass \- a lightweight passphrase dialog
 stdout. \fBxaskpass\fR can be used for example with \fBssh\fR(1) and \fBsudo\fR(8) by setting its path in
 SSH_ASKPASS and SUDO_ASKPASS respectively.
 
+The passphrase can have at most 512 characters. Typed or pasted input which would make it longer is
+rejected as a whole.
+
 The following keystrokes work as expected:
 .TP
 [Backspace]

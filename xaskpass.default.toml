@@ -136,6 +136,9 @@ background = '#ffffff'
 background_stop = 'none'
 border_color = '#cfd6e6'
 border_color_focused = '#5294e2'
+# shown for a moment when input is rejected because the passphrase would get
+# too long
+border_color_rejected = '#f04a50'
 indicator_color = '#d3d8e2'
 indicator_color_stop = 'none'
 # only implemented for circle for now

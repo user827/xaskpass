@@ -3,7 +3,7 @@ use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::time::Duration;
 
-use log::{debug, log_enabled, trace};
+use log::{debug, log_enabled, trace, warn};
 use pango::glib::translate::ToGlibPtr as _;
 use rand::seq::SliceRandom as _;
 use tokio::time::{sleep, Instant, Sleep};
@@ -26,6 +26,9 @@ mod ffi {
         "/pango_sys_fixes.rs"
     ));
 }
+
+/// How long the indicator shows that input was rejected.
+const REJECTED_DURATION: Duration = Duration::from_millis(500);
 
 pub enum Direction {
     Left,
@@ -55,14 +58,17 @@ pub struct Base {
     background: Pattern,
     border_pattern: Pattern,
     border_pattern_focused: Pattern,
+    border_pattern_rejected: Pattern,
     indicator_pattern: Pattern,
     dirty: bool,
     dirty_blink: bool,
     blink_enabled: bool,
     cursor_visible: bool,
     show_selection_do: bool,
+    rejected: bool,
     blink_timeout: Pin<Box<Sleep>>,
     show_selection_timeout: Pin<Box<Sleep>>,
+    rejected_timeout: Pin<Box<Sleep>>,
     pub pass: SecBuf<char>,
 }
 
@@ -82,6 +88,7 @@ impl Base {
             ),
             border_pattern: config.border_color.into(),
             border_pattern_focused: config.border_color_focused.into(),
+            border_pattern_rejected: config.border_color_rejected.into(),
             indicator_pattern: Pattern::get_pattern(
                 height - config.border_width,
                 config.indicator_color,
@@ -93,8 +100,10 @@ impl Base {
             cursor_visible: true,
             blink_enabled: config.blink,
             show_selection_do: false,
+            rejected: false,
             blink_timeout: Box::pin(sleep(Duration::from_millis(800))),
             show_selection_timeout: Box::pin(sleep(Duration::from_millis(0))),
+            rejected_timeout: Box::pin(sleep(Duration::from_millis(0))),
             pass: SecBuf::new(vec!['X'; 512]),
         }
     }
@@ -125,20 +134,53 @@ impl Base {
 
     pub fn pass_insert(&mut self, s: &str, pasted: bool) {
         self.key_pressed();
+        if !self.pass_fits(s.chars().count()) {
+            return;
+        }
         let mut inserted = false;
         for c in s.chars() {
-            if !self.pass.push(c) {
-                break;
-            }
-            inserted = true;
+            inserted |= self.pass.push(c);
         }
         if inserted {
             if pasted {
                 self.show_selection();
             }
             self.dirty = true;
+        }
+    }
+
+    /// Tells if `count` more characters fit in the passphrase. If they do not, the input must
+    /// not be used even partly, and the user is shown that it was rejected. A passphrase which
+    /// got cut without a notice would only be found out as a wrong one.
+    fn pass_fits(&mut self, count: usize) -> bool {
+        if count <= self.pass.capacity() - self.pass.len {
+            return true;
+        }
+        warn!(
+            "input rejected: the passphrase cannot have more than {} characters",
+            self.pass.capacity()
+        );
+        self.rejected = true;
+        self.rejected_timeout
+            .as_mut()
+            .reset(Instant::now().checked_add(REJECTED_DURATION).unwrap());
+        self.dirty = true;
+        false
+    }
+
+    pub fn on_rejected_timeout(&mut self) {
+        assert!(self.rejected);
+        self.rejected = false;
+        self.dirty = true;
+    }
+
+    fn current_border(&self) -> &Pattern {
+        if self.rejected {
+            &self.border_pattern_rejected
+        } else if self.has_focus {
+            &self.border_pattern_focused
         } else {
-            trace!("pass insert failed");
+            &self.border_pattern
         }
     }
 
@@ -155,6 +197,9 @@ impl Base {
             }
             () = &mut self.show_selection_timeout, if self.show_selection_do => {
                 self.on_show_selection_timeout();
+            }
+            () = &mut self.rejected_timeout, if self.rejected => {
+                self.on_rejected_timeout();
             }
             else => std::future::pending().await
         }
@@ -557,11 +602,7 @@ impl Circle {
             };
             cr.set_source(pat).unwrap();
             cr.fill_preserve().unwrap();
-            let bfg = if self.has_focus {
-                &self.border_pattern_focused
-            } else {
-                &self.border_pattern
-            };
+            let bfg = self.current_border();
             cr.set_source(bfg).unwrap();
             cr.stroke().unwrap();
 
@@ -703,12 +744,7 @@ impl Classic {
             };
             cr.set_source(bg).unwrap();
             cr.fill_preserve().unwrap();
-            let bp = if self.has_focus {
-                &self.border_pattern_focused
-            } else {
-                &self.border_pattern
-            };
-            cr.set_source(bp).unwrap();
+            cr.set_source(self.current_border()).unwrap();
             cr.stroke().unwrap();
         }
         cr.restore().unwrap();
@@ -865,8 +901,12 @@ impl Strings {
     pub fn pass_insert(&mut self, s: &str, pasted: bool) {
         trace!("pass insert {}", self.cursor);
         self.base.key_pressed();
+        let count = s.chars().count();
+        if !self.base.pass_fits(count) {
+            return;
+        }
         let cursor = self.cursor;
-        let inserted = self.pass.insert_many(cursor, s.chars(), s.chars().count());
+        let inserted = self.pass.insert_many(cursor, s.chars(), count);
         if inserted > 0 {
             if pasted {
                 self.show_selection();
@@ -1167,12 +1207,7 @@ impl Strings {
         cr.set_source(&self.background).unwrap();
         cr.set_line_width(self.border_width);
         cr.fill_preserve().unwrap();
-        let bp = if self.has_focus {
-            &self.border_pattern_focused
-        } else {
-            &self.border_pattern
-        };
-        cr.set_source(bp).unwrap();
+        cr.set_source(self.current_border()).unwrap();
         cr.stroke().unwrap();
 
         cr.save().unwrap();
@@ -1208,6 +1243,9 @@ impl Strings {
             }
             () = &mut self.base.show_selection_timeout, if self.base.show_selection_do => {
                 self.on_show_selection_timeout();
+            }
+            () = &mut self.base.rejected_timeout, if self.base.rejected => {
+                self.base.on_rejected_timeout();
             }
             else => std::future::pending().await
         }

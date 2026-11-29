@@ -50,6 +50,11 @@ impl<T: Copy + std::fmt::Debug> SecBuf<T> {
         &self.buf[0..self.len]
     }
 
+    /// How many items the buffer can hold.
+    pub fn capacity(&self) -> usize {
+        self.buf.unsecure().len()
+    }
+
     pub fn push(&mut self, c: T) -> bool {
         let buf = self.buf.unsecure_mut();
         if self.len >= buf.len() {
