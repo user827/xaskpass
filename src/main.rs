@@ -360,8 +360,9 @@ async fn run_xcontext(
         window,
         xproto::AtomEnum::WM_CLASS,
         xproto::AtomEnum::STRING,
-        [opts.name.as_bytes(), CLASS.as_bytes()]
-            .join(&b'\0')
+        // Both the instance and the class end in a NUL.
+        [opts.name.as_bytes(), b"\0", CLASS.as_bytes(), b"\0"]
+            .concat()
             .as_slice(),
     )?;
     conn.change_property8(
