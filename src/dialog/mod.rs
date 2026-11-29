@@ -858,7 +858,7 @@ impl Dialog {
                 debug!("setting font size to default 11");
                 font_desc.set_size(11 * pango::SCALE);
             }
-            pango_context.set_font_description(Some(&font_desc));
+            pango_context.set_font_description(&font_desc);
         }
 
         if log_enabled!(log::Level::Debug) {

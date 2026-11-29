@@ -203,7 +203,11 @@ async fn run_xcontext(
     startup_time: Instant,
 ) -> Result<Option<Passphrase>> {
     let (conn, screen_num) = XCBConnection::connect(None).context("X11 connect")?;
-    let xfd = AsyncFd::new(conn).context("asyncfd failed")?;
+    // SAFETY: the connection owns its file descriptor and keeps it open and unchanged for as
+    // long as it lives, and `xfd` owns the connection until both are dropped together.
+    let xfd = unsafe { AsyncFd::register(conn) }
+        .map_err(std::io::Error::from)
+        .context("asyncfd failed")?;
     let conn = xfd.get_ref();
 
     debug!("connected X server");
