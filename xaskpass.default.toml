@@ -182,7 +182,7 @@ strings = 'Asterisk'
 
 [dialog.indicator.strings.disco]
 min_count = 3
-max_count = 20
+max_count = 3
 # to use three states to differentiate between adding a letter and deleting one
 three_states = false
 
