@@ -820,7 +820,7 @@ impl Strings {
             base,
             content,
             radius_x: strings_cfg.radius_x,
-            radius_y: strings_cfg.radius_x,
+            radius_y: strings_cfg.radius_y,
             horizontal_spacing,
             vertical_spacing,
             blink_spacing,
