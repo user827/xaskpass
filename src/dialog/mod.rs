@@ -218,11 +218,13 @@ impl Indicator {
         }
     }
 
-    /// Deletes forward from the cursor. Only the strings indicator can have characters there.
+    /// Deletes forward from the cursor. Only the strings indicator can have characters there, so
+    /// the others delete like `pass_delete` to not leave the key dead.
     pub fn pass_delete_forward(&mut self, word: bool) {
         match self {
             Self::Strings(i) => i.pass_delete_forward(word),
-            Self::Circle(..) | Self::Classic(..) => {}
+            Self::Circle(i) => i.pass_delete(),
+            Self::Classic(i) => i.pass_delete(),
         }
     }
 

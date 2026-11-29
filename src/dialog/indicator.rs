@@ -967,6 +967,11 @@ impl Strings {
     }
 
     pub fn pass_delete_forward(&mut self, word: bool) {
+        if !self.content.use_cursor() && !self.show_plain {
+            // Without a cursor there is nothing in front of it either.
+            self.pass_delete(word);
+            return;
+        }
         trace!("pass delete forward {}", self.cursor);
         self.base.key_pressed();
         let end = if word {
