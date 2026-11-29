@@ -899,7 +899,7 @@ impl Strings {
     }
 
     pub fn pass_insert(&mut self, s: &str, pasted: bool) {
-        trace!("pass insert {}", self.cursor);
+        trace!("pass insert");
         self.base.key_pressed();
         let count = s.chars().count();
         if !self.base.pass_fits(count) {
@@ -978,27 +978,16 @@ impl Strings {
             return self.cursor - 1;
         }
         let log_attrs = Self::get_log_attrs(&self.layout);
-        debug!("log_attrs len: {}", log_attrs.len());
         if log_attrs.is_empty()
             || log_attrs[std::cmp::min(self.cursor, log_attrs.len() - 1)]
                 .backspace_deletes_character()
                 == 1
         {
-            debug!(
-                "cursor {}, log_attrs: {:?}",
-                self.cursor,
-                log_attrs[std::cmp::min(self.cursor, log_attrs.len() - 1)]
-            );
             self.cursor - 1
         } else {
             let mut new_cursor = self.cursor - 1;
             while new_cursor > 0 && log_attrs[new_cursor].is_cursor_position() == 0 {
-                debug!("not a cursor position");
                 new_cursor -= 1;
-                debug!(
-                    "new_cursor: {}, log_attrs: {:?}",
-                    new_cursor, log_attrs[new_cursor]
-                );
             }
             new_cursor
         }
@@ -1026,7 +1015,7 @@ impl Strings {
             self.pass_delete(word);
             return;
         }
-        trace!("pass delete forward {}", self.cursor);
+        trace!("pass delete forward");
         self.base.key_pressed();
         let end = if word {
             self.move_forward_word()
@@ -1046,7 +1035,7 @@ impl Strings {
     }
 
     pub fn pass_delete(&mut self, word: bool) {
-        trace!("pass delete {}", self.cursor);
+        trace!("pass delete");
         self.base.key_pressed();
         let new_cursor = if word {
             self.move_backward_word()
@@ -1074,7 +1063,6 @@ impl Strings {
         let new_cursor = if word {
             let line = self.layout.line_readonly(0).unwrap();
             let text_dir = line.resolved_direction();
-            debug!("text_direction: {text_dir:?}");
             if text_dir == pango::Direction::Rtl {
                 match direction {
                     Direction::Right => self.move_backward_word(),
@@ -1108,7 +1096,6 @@ impl Strings {
                 }
             }
         };
-        debug!("move cursor {} -> {}", self.cursor, new_cursor);
         if new_cursor != self.cursor {
             self.dirty = true;
             self.cursor = new_cursor;
@@ -1352,7 +1339,7 @@ impl Strings {
                 1.0,
             );
             if pos.0 != pos.1 {
-                debug!("strong cursor: {}, weak cursor: {}", pos.0, pos.1);
+                trace!("strong and weak cursor differ");
                 self.base.blink(
                     cr,
                     self.height - 2.0 * self.vertical_spacing - 2.0 * self.border_width,
