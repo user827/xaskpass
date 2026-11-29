@@ -1332,11 +1332,13 @@ impl Disco {
         });
         // every string with the same font should have the same logical height
         let dancer_max_width = f64::from(sizes.max().unwrap());
+        layout.set_text(Self::SEPARATOR);
+        let separator_width = f64::from(layout.pixel_size().0);
         layout.set_text("");
         trace!("disco new end");
         Self {
             dancer_max_width,
-            separator_width: f64::from(layout.pixel_size().1),
+            separator_width,
             config,
             dancer_count: 0,
         }
