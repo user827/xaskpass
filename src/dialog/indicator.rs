@@ -137,8 +137,9 @@ impl Base {
                 self.show_selection();
             }
             self.dirty = true;
+        } else {
+            trace!("pass insert failed");
         }
-        trace!("pass insert failed");
     }
 
     pub fn init_timeouts(&mut self) {
