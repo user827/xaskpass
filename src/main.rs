@@ -4,6 +4,7 @@
 #![allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 #![allow(clippy::option_if_let_else)]
 
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
@@ -25,6 +26,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 mod backbuffer;
+mod charset;
 mod config;
 mod dialog;
 mod errors;
@@ -237,6 +239,8 @@ async fn run_xcontext(
     let conn = xfd.get_ref();
 
     debug!("connected X server");
+    // The label is what the one who started the dialog wrote, in the way it writes text.
+    let label = opts.label.as_deref().map(charset::to_utf8_lossy);
     let atoms = AtomCollection::new(conn)?;
 
     conn.prefetch_extension_information(x11rb::protocol::present::X11_EXTENSION_NAME)?;
@@ -295,7 +299,7 @@ async fn run_xcontext(
         config.dialog,
         // TODO should be private
         &backbuffer.cr,
-        opts.label.as_deref(),
+        label.as_deref(),
         prompt,
         monitor_width(monitors, screen),
         opts.debug,
@@ -579,7 +583,7 @@ struct Opts {
     debug: bool,
 
     /// Label in the dialog.
-    label: Option<String>,
+    label: Option<OsString>,
 
     /// Output default config to stdout.
     #[arg(long)]

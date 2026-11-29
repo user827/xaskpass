@@ -20,6 +20,23 @@ impl Passphrase {
             buf.len += ret.len();
         }
 
+        // The reader takes the passphrase like it was typed on its terminal, which is in the
+        // character set of the locale. What cannot be written in that is left in UTF-8: without
+        // a locale that is what the terminal gives as well.
+        if let Some(codeset) = crate::charset::of_locale() {
+            // Enough for the shift sequences a character set can have around every character.
+            let mut local: SecBuf<u8> = SecBuf::new(vec![0; 8 * self.0.len + 16 + 1]);
+            let len = local.buf.unsecure().len() - 1;
+            if let Some(len) = crate::charset::from_utf8(
+                &codeset,
+                buf.unsecure(),
+                &mut local.buf.unsecure_mut()[..len],
+            ) {
+                local.len = len;
+                buf = local;
+            }
+        }
+
         buf.buf.unsecure_mut()[buf.len] = b'\n';
         buf.len += 1;
 

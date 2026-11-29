@@ -16,6 +16,9 @@ SSH_ASKPASS_PROMPT below.
 The passphrase can have at most 512 characters. Typed or pasted input which would make it longer is
 rejected as a whole.
 
+\fIlabel\fR is read and the passphrase is printed in the character set of the locale. A passphrase
+with characters which that character set does not have is printed in UTF-8.
+
 The following keystrokes work as expected:
 .TP
 [Backspace] [Ctrl+h]
