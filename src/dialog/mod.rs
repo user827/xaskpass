@@ -1261,28 +1261,26 @@ impl Dialog {
     }
 
     fn get_secure_utf8_do(keyboard: &Keyboard, key_press: Keycode, composed: bool) -> SecBuf<u8> {
-        let mut buf = SecBuf::new(vec![0; 60]);
-        buf.len = if composed {
-            keyboard
-                .compose
-                .as_ref()
-                .unwrap()
-                .compose_state_get_utf8(buf.buf.unsecure_mut())
-        } else {
-            keyboard.key_get_utf8(key_press, buf.buf.unsecure_mut())
-        };
-        if buf.len > buf.unsecure().len() {
-            buf = SecBuf::new(vec![0; buf.len]);
-            buf.len = if composed {
+        // Like snprintf, these return the length of the whole string without the terminating
+        // NUL, and truncate the output if it and the NUL do not fit in the buffer.
+        let get_utf8 = |buf: &mut [u8]| {
+            if composed {
                 keyboard
                     .compose
                     .as_ref()
                     .unwrap()
-                    .compose_state_get_utf8(buf.buf.unsecure_mut())
+                    .compose_state_get_utf8(buf)
             } else {
-                keyboard.key_get_utf8(key_press, buf.buf.unsecure_mut())
-            };
+                keyboard.key_get_utf8(key_press, buf)
+            }
+        };
+        let mut buf = SecBuf::new(vec![0; 60]);
+        let mut len = get_utf8(buf.buf.unsecure_mut());
+        if len >= buf.buf.unsecure().len() {
+            buf = SecBuf::new(vec![0; len + 1]);
+            len = get_utf8(buf.buf.unsecure_mut());
         }
+        buf.len = len.min(buf.buf.unsecure().len() - 1);
         buf
     }
 
