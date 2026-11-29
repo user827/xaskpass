@@ -8,7 +8,7 @@ be a successor to the similar but now old [x11-ssh-askpass] by preserving
 its fast startup time while modernizing some features such as fonts. It also tries
 to make sure the password stays in the memory for the shortest time.
 
-[x11-ssh-askpass]: https://archlinux.org/packages/community/x86_64/x11-ssh-askpass/
+[x11-ssh-askpass]: https://archlinux.org/packages/extra/x86_64/x11-ssh-askpass/
 
 <p align="center">
 <img src="res/circle.png">
