@@ -30,6 +30,9 @@ impl Loader {
         // The settings as they were written tell what the ones above do not: a setting which
         // is not known is left out without an error, and it is most likely a typing error.
         let written: toml::Table = toml::from_str(&data).context("Config Toml")?;
+        if let Some((setting, number)) = non_finite_number(&written, "") {
+            bail!("invalid {setting} {number}: it has to be a finite number");
+        }
         let mut unknown = Vec::new();
         unknown_settings(&written, &known_settings()?, "", &mut unknown);
         for setting in unknown {
@@ -128,6 +131,22 @@ fn unknown_settings(
             _ => {}
         }
     }
+}
+
+/// Finds a number which is infinite or not a number at all. TOML has them, but nothing can be
+/// laid out or painted with one.
+fn non_finite_number(written: &toml::Table, table: &str) -> Option<(String, f64)> {
+    fn of_value(value: &Value, name: &str) -> Option<(String, f64)> {
+        match value {
+            Value::Float(number) if !number.is_finite() => Some((name.into(), *number)),
+            Value::Array(values) => values.iter().find_map(|value| of_value(value, name)),
+            Value::Table(written) => non_finite_number(written, name),
+            _ => None,
+        }
+    }
+    written
+        .iter()
+        .find_map(|(key, value)| of_value(value, &setting_name(table, key)))
 }
 
 pub fn option_explicit_none<'de, T, D>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
@@ -842,6 +861,27 @@ mod tests {
                 "tittle"
             ]
         );
+    }
+
+    #[test]
+    fn non_finite_numbers_are_found() {
+        let find = |toml: &str| {
+            non_finite_number(&toml::from_str(toml).unwrap(), "").map(|(setting, _)| setting)
+        };
+        assert_eq!(find(include_str!("../xaskpass.default.toml")), None);
+        assert_eq!(
+            find("[dialog.ok_button]\nradius_x = nan").as_deref(),
+            Some("dialog.ok_button.radius_x")
+        );
+        assert_eq!(
+            find("[dialog]\nscale = inf").as_deref(),
+            Some("dialog.scale")
+        );
+        assert_eq!(
+            find("[dialog.indicator.circle]\nspacing_angle = -inf").as_deref(),
+            Some("dialog.indicator.circle.spacing_angle")
+        );
+        assert_eq!(find("[dialog]\nscale = 1e300"), None);
     }
 
     #[test]
