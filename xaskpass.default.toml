@@ -1,6 +1,5 @@
 # Default configuration imitating the look of gtk Arc theme.
-# By default sizes are pixels when screen height <= 1080. Otherwise they are 1/1080 of the
-# screen height. This can be changed with dialog.scale.
+# Sizes are pixels. They can be scaled with dialog.scale.
 
 # Use 'none' to use the processes' parent pid
 title = 'none'
