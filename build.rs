@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 fn get_git_version() -> Result<String, Box<dyn std::error::Error>> {
     if Path::new(".git/HEAD").exists() {
         println!("cargo:rerun-if-changed=.git/HEAD");
-        let r = std::fs::read_to_string(".git/HEAD").unwrap();
-        let mut r = r.split_ascii_whitespace();
-        r.next();
-        let branch = r.next().unwrap();
-        println!("cargo:rerun-if-changed=.git/{}", branch);
+        let head = std::fs::read_to_string(".git/HEAD").unwrap();
+        // A detached HEAD holds a bare commit hash instead of `ref: <branch>`.
+        if let Some(branch) = head.strip_prefix("ref:") {
+            println!("cargo:rerun-if-changed=.git/{}", branch.trim());
+        }
     }
     let git_version = std::process::Command::new("git")
         .arg("describe")
