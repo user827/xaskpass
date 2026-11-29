@@ -6,7 +6,17 @@ fn get_git_version() -> Result<String, Box<dyn std::error::Error>> {
         let head = std::fs::read_to_string(".git/HEAD").unwrap();
         // A detached HEAD holds a bare commit hash instead of `ref: <branch>`.
         if let Some(branch) = head.strip_prefix("ref:") {
-            println!("cargo:rerun-if-changed=.git/{}", branch.trim());
+            let branch = format!(".git/{}", branch.trim());
+            // A packed ref has no file of its own, and cargo considers a missing path as always
+            // changed. The next commit creates the file again somewhere below refs/heads.
+            if Path::new(&branch).exists() {
+                println!("cargo:rerun-if-changed={branch}");
+            } else {
+                println!("cargo:rerun-if-changed=.git/refs/heads");
+            }
+        }
+        if Path::new(".git/packed-refs").exists() {
+            println!("cargo:rerun-if-changed=.git/packed-refs");
         }
     }
     let git_version = std::process::Command::new("git")
