@@ -22,11 +22,9 @@ thiserror = { version = "2.0.16" }
 tokio = { version = "1.53.3", features = [ "net", "rt", "macros", "signal", "time" ] }
 x11rb = { version = "0.14.0", features = [ "allow-unsafe-code", "present", "xkb", "resource_manager", "cursor", "render", "xfixes", "randr", "extra-traits", "dri3" ] }
 pangocairo = "0.22"
-pangocairo-sys = "0.22"
 pango = { version = "0.22.9", features = [ "v1_50" ] }
 pango-sys = "0.22"
 cairo-rs = { version = "0.22", features = ["xcb"] }
-cairo-sys-rs = { version = "0.22" }
 yeslogic-fontconfig-sys = "6.0"
 libc = "0.2.147"
 clap = { version = "4.5.2", features = [ "derive", "cargo" ] }
