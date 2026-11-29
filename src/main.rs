@@ -70,19 +70,18 @@ fn get_deadline(conn: &Connection, window: Window) -> Result<u128> {
     let mut min_cycle_deadline = None;
     if has_randr {
         let (major, minor) = randr::X11_XML_VERSION;
-        let version_cookie = conn.randr_query_version(major, minor)?;
-        if log::log_enabled!(log::Level::Debug) {
-            let version = version_cookie.reply()?;
-            debug!(
-                "randr version {}.{}",
-                version.major_version, version.minor_version
-            );
-        }
+        let version = conn.randr_query_version(major, minor)?.reply()?;
+        debug!(
+            "randr version {}.{}",
+            version.major_version, version.minor_version
+        );
         // TODO parse error
         // let randr_conf = conn.randr_get_screen_info(screen.root)?.reply().context("randr_get_screen_info_reply")?;
         //debug!("current refresh rate: {}", randr_conf.rate);
         //(1_000_000.0/f64::from(randr_conf.rate).floor()) as u128
-        let (modes, crtcs, config_timestamp) = if minor >= 3 {
+        // The server can be older than the version asked for.
+        let has_current = (version.major_version, version.minor_version) >= (1, 3);
+        let (modes, crtcs, config_timestamp) = if has_current {
             debug!("using current screen resources");
             let screen_resources = conn.randr_get_screen_resources_current(window)?.reply()?;
             (
