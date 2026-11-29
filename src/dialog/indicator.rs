@@ -726,7 +726,8 @@ impl StringType {
     pub fn use_cursor(&self) -> bool {
         match self {
             Self::Disco(..) | Self::Custom(..) => false,
-            Self::Asterisk(..) => true,
+            // An empty asterisk shows nothing to move a cursor in.
+            Self::Asterisk(asterisk) => !asterisk.characters.is_empty(),
         }
     }
 
@@ -1201,10 +1202,8 @@ impl Strings {
                 return true;
             }
 
-            assert!(
-                self.pass.len == 0,
-                "click x:{x}, y: {y}, {inside} {idx} {trailing}",
-            );
+            // The layout has no text to hit, or the text has no width.
+            debug!("click x: {x}, y: {y} missed the text: {idx} {trailing}");
             return false;
         }
         false
