@@ -265,6 +265,12 @@ async fn run_xcontext(
     )?;
     let (window_width, window_height) = dialog.window_size(&backbuffer.cr);
     debug!("window width: {window_width}, height: {window_height}");
+    if window_width > backbuffer::MAX_SIZE || window_height > backbuffer::MAX_SIZE {
+        bail!(
+            "the dialog would be larger than {0}x{0} pixels: the label might be too long",
+            backbuffer::MAX_SIZE
+        );
+    }
 
     let colormap = if visual_type.visual_id == screen.root_visual {
         None

@@ -10,8 +10,11 @@ use x11rb::protocol::xproto::PixmapWrapper;
 use x11rb::xcb_ffi::XCBConnection;
 
 use crate::dialog::Dialog;
-use crate::errors::{Result, Unsupported};
+use crate::errors::{Context as _, Result, Unsupported};
 use crate::{Connection, XId};
+
+/// The largest width and height of a surface cairo draws to.
+pub const MAX_SIZE: u16 = 32767;
 
 #[derive(Eq, PartialEq, Debug, Clone, Copy)]
 enum State {
@@ -321,21 +324,21 @@ impl<'a> XcbSurface<'a> {
         if width <= self.width && height <= self.height {
             return Ok(false);
         }
-        let mut new_width = self.width;
-        let mut new_height = self.height;
+        // Grow in big steps to not make a new pixmap for every size on the way. A window larger
+        // than what can be drawn to is only drawn in part.
+        let grow = |old: u16, new: u16| {
+            if new > old {
+                old.saturating_mul(2).max(new).min(MAX_SIZE)
+            } else {
+                old
+            }
+        };
+        let new_width = grow(self.width, width);
+        let new_height = grow(self.height, height);
+        if (new_width, new_height) == (self.width, self.height) {
+            return Ok(false);
+        }
         debug!("resizing");
-        if width > new_width {
-            new_width *= 2;
-            if width > new_width {
-                new_width = width;
-            }
-        }
-        if height > new_height {
-            new_height *= 2;
-            if height > new_height {
-                new_height = height;
-            }
-        }
 
         self.setup_pixmap(new_width, new_height)?;
         Ok(true)
@@ -353,7 +356,7 @@ impl<'a> XcbSurface<'a> {
         let cairo_pixmap = cairo::XCBDrawable(pixmap.pixmap());
         self.surface
             .set_drawable(&cairo_pixmap, new_width.into(), new_height.into())
-            .unwrap();
+            .with_context(|| format!("cairo surface of {new_width}x{new_height} pixels"))?;
         self.pixmap = pixmap;
 
         self.width = new_width;
