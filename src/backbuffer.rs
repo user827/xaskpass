@@ -144,6 +144,13 @@ impl<'a> Backbuffer<'a> {
             return Ok(());
         }
         if dialog.dirty() || self.resize_requested.is_some() {
+            if !self.is_idle {
+                // The server still uses the pixmap, so the changes cannot be painted yet.
+                // Presenting the old frame now would start the next frame of a dialog which
+                // still waits for this one to get painted. The idle notify brings us back.
+                trace!("commit: backbuffer not idle");
+                return Ok(());
+            }
             self.repaint(dialog)?;
         }
         if self.dirty != State::Sync {
@@ -154,21 +161,17 @@ impl<'a> Backbuffer<'a> {
 
     fn repaint(&mut self, dialog: &mut Dialog) -> Result<()> {
         trace!("repaint");
-        if self.is_idle {
-            self.dirty = State::Dirty;
-            if let Some((width, height)) = self.resize_requested {
-                trace!("resize requested");
-                let surface_cleared = self.surface.resize(width, height)?;
-                dialog.resize(&self.cr, width, height, surface_cleared);
-                self.resize_requested = None;
-            } else {
-                dialog.repaint(&self.cr);
-            }
-            self.surface.flush();
-            dialog.set_painted();
+        self.dirty = State::Dirty;
+        if let Some((width, height)) = self.resize_requested {
+            trace!("resize requested");
+            let surface_cleared = self.surface.resize(width, height)?;
+            dialog.resize(&self.cr, width, height, surface_cleared);
+            self.resize_requested = None;
         } else {
-            trace!("repaint: backbuffer not idle");
+            dialog.repaint(&self.cr);
         }
+        self.surface.flush();
+        dialog.set_painted();
         Ok(())
     }
 
