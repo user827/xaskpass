@@ -30,8 +30,14 @@ Paste from clipboard
 [Mouse middle click] [Shift+Insert]
 Paste from primary selection
 .TP
-[Delete] [Ctrl+Delete] [Ctrl+Backspace] [Ctrl+Left/Right] [Left/Right]
-Work as expected (with Strings/Asterisk)
+[Delete]
+Erase next character, or the previous one if the indicator has no cursor
+.TP
+[Left/Right]
+Move the cursor (Strings indicator with Asterisk or with the passphrase shown)
+.TP
+[Ctrl+Left/Right] [Ctrl+Backspace] [Ctrl+Delete]
+Move or erase by word (Strings indicator). A hidden passphrase counts as one word
 .SH "OPTIONS"
 See \fB\-h\fR or \fB\-\-help\fR for all options.
 .SH CONFIGURATION
