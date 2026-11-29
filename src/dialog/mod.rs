@@ -1337,7 +1337,9 @@ impl Dialog {
             keysyms::XKB_KEY_Escape => {
                 action = Action::Cancel;
             }
-            keysyms::XKB_KEY_BackSpace => self.indicator.pass_delete(ctrl),
+            keysyms::XKB_KEY_BackSpace | keysyms::XKB_KEY_Delete | keysyms::XKB_KEY_KP_Delete => {
+                self.indicator.pass_delete(ctrl);
+            }
             keysyms::XKB_KEY_h if ctrl => self.indicator.pass_delete(false),
             keysyms::XKB_KEY_u if ctrl => self.indicator.pass_clear(),
             keysyms::XKB_KEY_v if ctrl => {
@@ -1368,7 +1370,7 @@ impl Dialog {
 
         let buf = Self::get_secure_utf8_do(xcontext.keyboard(), key, composed);
         let s = unsafe { std::str::from_utf8_unchecked(buf.unsecure()) };
-        // Keys without a binding above, like Tab, Delete and Ctrl+A, translate to ASCII control
+        // Keys without a binding above, like Tab and Ctrl+A, translate to ASCII control
         // characters. Those are not meant to be typed into the passphrase.
         if !s.is_empty() && !s.chars().any(char::is_control) {
             self.indicator.pass_insert(s, false);
