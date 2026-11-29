@@ -446,7 +446,7 @@ impl<'a> XContext<'a> {
                         self.config.conn().send_event(
                             false,
                             self.config.root,
-                            EventMask::STRUCTURE_NOTIFY,
+                            EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT,
                             client_message,
                         )?;
                     }
