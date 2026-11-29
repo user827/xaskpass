@@ -391,13 +391,16 @@ impl<'a> XContext<'a> {
                     )?
                     .reply()?;
                 self.xsel_in_progress = false;
-                if selection.format != 8 {
-                    warn!("invalid selection format {}", selection.format);
-                    return Ok(State::Continue);
-                }
                 // TODO
+                // Deleting an INCR property would ask the owner to start sending the data.
                 if selection.type_ == self.config.atoms.INCR {
                     warn!("Selection too big and INCR selection not implemented");
+                    return Ok(State::Continue);
+                }
+                // Do not leave the selection readable on the window.
+                self.conn().delete_property(sn.requestor, sn.property)?;
+                if selection.format != 8 {
+                    warn!("invalid selection format {}", selection.format);
                     return Ok(State::Continue);
                 }
                 match String::from_utf8(selection.value) {
