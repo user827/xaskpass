@@ -287,13 +287,35 @@ impl Compose {
         let locale = crate::dialog::get_character_locale()
             .ok()
             .and_then(|locale| CString::new(locale.as_bytes()).ok());
-        let compose_table = unsafe {
+        let locale = locale.as_deref().unwrap_or(c"C");
+        let table = |locale: &CStr| unsafe {
             ffi::xkb_compose_table_new_from_locale(
                 context,
-                locale.as_deref().map_or(c"C".as_ptr().cast(), CStr::as_ptr),
+                locale.as_ptr(),
                 ffi::xkb_compose_compile_flags::XKB_COMPOSE_COMPILE_NO_FLAGS,
             )
         };
+        // xkbcommon reads the compose files as UTF-8 and gives the composed characters in it,
+        // so the file of a locale with another character set loses its other than ASCII
+        // characters. The same locale with UTF-8 has them.
+        let mut compose_table = std::ptr::null_mut();
+        if crate::charset::of_locale().is_some() {
+            if let Some(utf8_locale) = utf8_locale(locale) {
+                // The locale is a guess, and it is not an error if it does not exist.
+                unsafe {
+                    let level = ffi::xkb_context_get_log_level(context);
+                    ffi::xkb_context_set_log_level(
+                        context,
+                        ffi::xkb_log_level::XKB_LOG_LEVEL_CRITICAL,
+                    );
+                    compose_table = table(&utf8_locale);
+                    ffi::xkb_context_set_log_level(context, level);
+                }
+            }
+        }
+        if compose_table.is_null() {
+            compose_table = table(locale);
+        }
         if compose_table.is_null() {
             bail!("xkb_compose_table_new_from_locale failed");
         }
@@ -337,6 +359,20 @@ impl Compose {
                 .unwrap()
         }
     }
+}
+
+/// The name of the locale with UTF-8 as its character set. The C locale has no such.
+fn utf8_locale(locale: &CStr) -> Option<CString> {
+    let locale = locale.to_bytes();
+    if locale == b"C" || locale == b"POSIX" {
+        return None;
+    }
+    // language[_territory][.codeset][@modifier]
+    let end = locale
+        .iter()
+        .position(|c| matches!(c, b'.' | b'@'))
+        .unwrap_or(locale.len());
+    CString::new([&locale[..end], b".UTF-8"].concat()).ok()
 }
 
 impl Drop for Compose {
@@ -452,6 +488,16 @@ mod tests {
     #[test]
     fn shortcut_sym_of_other_than_letter() {
         assert_eq!(shortcut_sym(c"ru,us", KEY_RETURN), keysyms::XKB_KEY_Return);
+    }
+
+    #[test]
+    fn utf8_locale_of_locale() {
+        let utf8 = |locale: &CStr| utf8_locale(locale);
+        assert_eq!(utf8(c"fi_FI.ISO-8859-1").as_deref(), Some(c"fi_FI.UTF-8"));
+        assert_eq!(utf8(c"fi_FI@euro").as_deref(), Some(c"fi_FI.UTF-8"));
+        assert_eq!(utf8(c"fi_FI").as_deref(), Some(c"fi_FI.UTF-8"));
+        assert_eq!(utf8(c"C"), None);
+        assert_eq!(utf8(c"POSIX"), None);
     }
 
     #[test]
