@@ -583,7 +583,8 @@ impl<'a> XContext<'a> {
             }
             Event::XfixesSelectionNotify(sn) => {
                 debug!("selection notify: {sn:?}");
-                dialog.set_transparency(sn.subtype == xfixes::SelectionEvent::SET_SELECTION_OWNER);
+                // The owner can also give the selection up without going away.
+                dialog.set_transparency(sn.owner != x11rb::NONE);
             }
             // minimized
             Event::UnmapNotify(..) => {
