@@ -3,7 +3,7 @@
 
 # Use 'none' to use the processes' parent pid
 title = 'none'
-# Try to grab keyboard but back off if it cannot be done.
+# Try to grab keyboard but back off with a warning if it cannot be done.
 grab_keyboard = false
 show_hostname = true
 resizable = false

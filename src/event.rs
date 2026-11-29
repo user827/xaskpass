@@ -431,8 +431,12 @@ impl<'a> XContext<'a> {
                     let grabbed = gk.status;
                     match grabbed {
                         xproto::GrabStatus::SUCCESS => debug!("keyboard grab succeeded"),
-                        xproto::GrabStatus::ALREADY_GRABBED => debug!("keyboard already grabbed"),
-                        _ => warn!("keyboard grab failed: {grabbed:?}"),
+                        // Not by us: grabbing again what we already have succeeds.
+                        xproto::GrabStatus::ALREADY_GRABBED => warn!(
+                            "could not grab the keyboard: another program has grabbed it. \
+                             The passphrase can be typed only while the dialog has the focus"
+                        ),
+                        _ => warn!("could not grab the keyboard: {grabbed:?}"),
                     }
                 }
             }
