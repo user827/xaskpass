@@ -218,6 +218,14 @@ impl Indicator {
         }
     }
 
+    /// Deletes forward from the cursor. Only the strings indicator can have characters there.
+    pub fn pass_delete_forward(&mut self, word: bool) {
+        match self {
+            Self::Strings(i) => i.pass_delete_forward(word),
+            Self::Circle(..) | Self::Classic(..) => {}
+        }
+    }
+
     pub fn move_visually(&mut self, direction: indicator::Direction, word: bool) {
         match self {
             Self::Strings(i) => i.move_visually(direction, word),
@@ -1337,8 +1345,9 @@ impl Dialog {
             keysyms::XKB_KEY_Escape => {
                 action = Action::Cancel;
             }
-            keysyms::XKB_KEY_BackSpace | keysyms::XKB_KEY_Delete | keysyms::XKB_KEY_KP_Delete => {
-                self.indicator.pass_delete(ctrl);
+            keysyms::XKB_KEY_BackSpace => self.indicator.pass_delete(ctrl),
+            keysyms::XKB_KEY_Delete | keysyms::XKB_KEY_KP_Delete => {
+                self.indicator.pass_delete_forward(ctrl);
             }
             keysyms::XKB_KEY_h if ctrl => self.indicator.pass_delete(false),
             keysyms::XKB_KEY_u if ctrl => self.indicator.pass_clear(),

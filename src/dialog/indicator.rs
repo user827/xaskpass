@@ -950,6 +950,40 @@ impl Strings {
         }
     }
 
+    /// The end of the character after the cursor, which is the whole grapheme cluster when the
+    /// password is shown.
+    fn move_delete(&self) -> usize {
+        if self.cursor >= self.pass.len {
+            return self.pass.len;
+        }
+        let mut new_cursor = self.cursor + 1;
+        if self.show_plain {
+            let log_attrs = Self::get_log_attrs(&self.layout);
+            while new_cursor < self.pass.len && log_attrs[new_cursor].is_cursor_position() == 0 {
+                new_cursor += 1;
+            }
+        }
+        new_cursor
+    }
+
+    pub fn pass_delete_forward(&mut self, word: bool) {
+        trace!("pass delete forward {}", self.cursor);
+        self.base.key_pressed();
+        let end = if word {
+            self.move_forward_word()
+        } else {
+            self.move_delete()
+        };
+        if end == self.cursor {
+            return;
+        }
+        assert!(end > self.cursor);
+        let cursor = self.cursor;
+        self.pass.delete(cursor, end - 1);
+        self.dirty = true;
+        self.set_text();
+    }
+
     pub fn pass_delete(&mut self, word: bool) {
         trace!("pass delete {}", self.cursor);
         self.base.key_pressed();
