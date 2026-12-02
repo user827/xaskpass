@@ -85,8 +85,29 @@ fn form_buttons(
     height
 }
 
-/// The label, below it the indicator as wide as the dialog with its buttons at its end, and
-/// the buttons of the dialog as wide as the dialog below them.
+/// Where the indicator starts in a row which is `width` wide and has `before` in front of the
+/// indicator and `after` behind it, and how wide the row has to be.
+///
+/// An indicator which fills the row starts after what is before it. One with a size of its
+/// own is in the middle of the row whatever it has on its sides: the eye looks for it in the
+/// middle of the dialog, not for the middle of it and its buttons.
+fn indicator_place(
+    fills: bool,
+    indicator_width: f64,
+    before: f64,
+    after: f64,
+    width: f64,
+) -> (f64, f64) {
+    if fills {
+        return (before, width.max(before + indicator_width + after));
+    }
+    let width = width.max(indicator_width + 2.0 * before.max(after));
+    (((width - indicator_width) / 2.0).floor(), width)
+}
+
+/// The label, below it the indicator with its buttons after it, and the buttons of the dialog
+/// as wide as the dialog below them. A text field is as wide as the dialog, and so are the
+/// squares when there can be as many of them as fit. Otherwise the indicator is in the middle.
 pub fn form(
     config: &config::Layout,
     components: &mut Components,
@@ -109,9 +130,9 @@ pub fn form(
         0.0
     };
     let buttons_width = components.ok().width + components.cancel().width + gap;
-    let mut width = components.label().width.max(buttons_width);
-    indicator.fill_width(width - before - after);
-    width = width.max(before + indicator.width + after);
+    let width = components.label().width.max(buttons_width);
+    let fills = indicator.fill_width(width - before - after);
+    let (indicator_x, width) = indicator_place(fills, indicator.width, before, after, width);
 
     let placement = components.label().placement();
     components.label().x =
@@ -136,7 +157,7 @@ pub fn form(
         row_height = row_height.max(components.indicator_label().height);
     }
     let middle = |height: f64| row_y + ((row_height - height) / 2.0).floor();
-    let mut x = horizontal_spacing;
+    let mut x = horizontal_spacing + indicator_x - before;
     if before > 0.0 {
         let label_height = components.indicator_label().height;
         components.indicator_label().x = x;
@@ -296,20 +317,29 @@ pub fn center(
     if indicator.has_plaintext() {
         for_width -= components.plaintext().width + indicator_spacing;
     }
-    indicator.for_width(for_width);
-    let mut indicator_area_width = indicator.width
-        + 2.0 * horizontal_spacing
-        + components.clipboard().width
-        + indicator_spacing
-        + indicator_label_space;
-
+    // A text field is in the middle together with its buttons, as it is what there is the
+    // most of in the row.
+    let fills = if matches!(indicator, Indicator::Strings(..)) {
+        indicator.for_width(for_width);
+        true
+    } else {
+        indicator.fill_width(for_width)
+    };
+    let mut after = components.clipboard().width + indicator_spacing;
     if indicator.has_plaintext() {
-        indicator_area_width += components.plaintext().width + indicator_spacing;
+        after += components.plaintext().width + indicator_spacing;
     }
-    let width = w.max(indicator_area_width);
+    let (indicator_x, row_width) = indicator_place(
+        fills,
+        indicator.width,
+        indicator_label_space,
+        after,
+        indicator_label_space + indicator.width + after,
+    );
+    let width = w.max(row_width + 2.0 * horizontal_spacing);
 
     let indicator_label_x =
-        ((width - indicator_area_width + horizontal_spacing * 2.0) / 2.0).floor();
+        ((width - row_width) / 2.0).floor() + indicator_x - indicator_label_space;
     if matches!(indicator, Indicator::Circle(..)) {
         components.indicator_label().x = indicator_label_x;
     }
@@ -423,4 +453,34 @@ pub fn message(config: &config::Layout, components: &mut Components) -> (f64, f6
     }
 
     (width, button_y + button_height + vertical_spacing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::indicator_place;
+
+    #[test]
+    fn indicator_with_its_own_size_is_in_the_middle() {
+        // There is room: the row stays as it is.
+        assert_eq!(
+            indicator_place(false, 60.0, 50.0, 40.0, 400.0),
+            (170.0, 400.0)
+        );
+        // The wider side is given to both sides.
+        assert_eq!(
+            indicator_place(false, 60.0, 50.0, 40.0, 100.0),
+            (50.0, 160.0)
+        );
+        assert_eq!(
+            indicator_place(false, 60.0, 0.0, 40.0, 100.0),
+            (40.0, 140.0)
+        );
+    }
+
+    #[test]
+    fn indicator_which_fills_starts_the_row() {
+        assert_eq!(indicator_place(true, 360.0, 0.0, 40.0, 400.0), (0.0, 400.0));
+        // The squares which do not fit make the row wider.
+        assert_eq!(indicator_place(true, 150.0, 0.0, 40.0, 100.0), (0.0, 190.0));
+    }
 }

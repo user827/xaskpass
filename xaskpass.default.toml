@@ -64,10 +64,11 @@ indicator_label = 'Secret:'
 scale = 'none'
 
 [dialog.layout_opts]
-# One of Form, Center, TopRight, BottomLeft, MiddleCompact. Form has the
-# indicator and the buttons as wide as the dialog, which is how a Strings
-# indicator looks like the text field it is. The others are for the Classic
-# and the Circle indicator, which have a size of their own.
+# One of Form, Center, TopRight, BottomLeft, MiddleCompact. Form has a Strings
+# indicator and the buttons as wide as the dialog, which is how the indicator
+# looks like the text field it is. With Form and Center the Circle and the
+# Classic indicator, which have a size of their own, are in the middle of the
+# dialog.
 layout = 'Form'
 # Sizes are in pixels. Fractional numbers can be used instead of integers but these
 # might result in blurry lines. 'none' to calculate from font height.
@@ -151,6 +152,12 @@ type = 'Strings'
 
 
 [dialog.indicator.classic]
+# How many squares there are: as many as fit into the dialog, but not fewer
+# than min_count or more than max_count. With the layouts Form and Center they
+# fill the width of the dialog when max_count lets them, and are in the middle
+# of it otherwise. The square which is lit tells what is left of the length of
+# the passphrase when it is divided by their count, so the more squares there
+# are, the more a look at the screen tells about the length.
 min_count = 3
 max_count = 3
 # set to 0 to disable rounding

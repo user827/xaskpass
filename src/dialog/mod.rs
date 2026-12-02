@@ -352,13 +352,17 @@ impl Indicator {
         }
     }
 
-    /// Makes an indicator which can be of any width `width` wide. The others are given their
-    /// own width, which is not more than `width` if they can be that narrow.
-    pub fn fill_width(&mut self, width: f64) {
+    /// Makes an indicator which can be that wide `width` wide, and returns whether it is one.
+    /// The others are given their own width, which is not more than `width` if they can be
+    /// that narrow.
+    pub fn fill_width(&mut self, width: f64) -> bool {
         match self {
-            Self::Strings(i) => i.fill_width(width),
-            Self::Circle(..) => {}
-            Self::Classic(i) => i.for_width(width),
+            Self::Strings(i) => {
+                i.fill_width(width);
+                true
+            }
+            Self::Circle(..) => false,
+            Self::Classic(i) => i.fill_width(width),
         }
     }
 }

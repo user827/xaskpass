@@ -759,6 +759,41 @@ impl Classic {
         }
     }
 
+    /// Makes the indicator `width` wide when it does not have fewer squares than fit into it:
+    /// they are then made a little wider so that nothing is left over. Returns whether there
+    /// is no room left beside the squares. Otherwise the indicator has the width of the
+    /// squares it has.
+    pub fn fill_width(&mut self, width: f64) -> bool {
+        let fit = ((width + self.horizontal_spacing)
+            / (self.element_width + self.horizontal_spacing))
+            .floor()
+            .max(0.0);
+        let count = min(max(fit as u16, self.min_count), self.max_count);
+        let fills = count > 0 && fit <= f64::from(count);
+        let mut left_over = 0.0;
+        // With more squares than fit they are wider than `width` as they are.
+        if fills && fit == f64::from(count) {
+            let squares = width - f64::from(count - 1) * self.horizontal_spacing;
+            // Whole pixels so that the lines stay sharp. The rest goes between the squares.
+            self.element_width = (squares / f64::from(count)).floor();
+            left_over = squares - f64::from(count) * self.element_width;
+        }
+
+        self.indicators.clear();
+        self.width = 0.0;
+        let mut x = 0.0;
+        for _ in 0..count {
+            self.indicators.push(Element { x, y: 0.0 });
+            self.width = x + self.element_width;
+            x = self.width + self.horizontal_spacing;
+            if left_over >= 1.0 {
+                x += 1.0;
+                left_over -= 1.0;
+            }
+        }
+        fills
+    }
+
     // TODO
     pub fn repaint(&self, cr: &cairo::Context, background: &super::Pattern) {
         if self.dirty && !self.is_hidden() {
