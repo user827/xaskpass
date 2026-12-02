@@ -767,6 +767,7 @@ impl Context {
             } => {
                 if let Some(keyboard) = &mut self.keyboard {
                     keyboard.update_mask(depressed, latched, locked, 0, 0, group);
+                    dialog.set_caps_lock(keyboard.caps_lock());
                 }
             }
             Event::RepeatInfo { rate, delay } => self.set_repeat_info(rate, delay),

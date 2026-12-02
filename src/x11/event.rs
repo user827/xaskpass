@@ -542,16 +542,19 @@ impl<'a> XContext<'a> {
             }
             Event::XkbStateNotify(key) => {
                 self.config.keyboard.update_mask(&key);
+                dialog.set_caps_lock(self.config.keyboard.caps_lock());
             }
             // TODO needs more testing
             Event::XkbNewKeyboardNotify(..) => {
                 debug!("xkb new keyboard notify");
                 self.config.keyboard.reload_keymap();
+                dialog.set_caps_lock(self.config.keyboard.caps_lock());
             }
             // TODO needs more testing
             Event::XkbMapNotify(..) => {
                 debug!("xkb map notify");
                 self.config.keyboard.reload_keymap();
+                dialog.set_caps_lock(self.config.keyboard.caps_lock());
             }
             Event::XfixesSelectionNotify(sn) => {
                 debug!("selection notify: {sn:?}");

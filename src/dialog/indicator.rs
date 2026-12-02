@@ -61,6 +61,9 @@ pub struct Base {
     border_pattern: Pattern,
     border_pattern_focused: Pattern,
     border_pattern_rejected: Pattern,
+    /// None when Caps Lock is not warned about.
+    caps_lock_pattern: Option<Pattern>,
+    caps_lock: bool,
     indicator_pattern: Pattern,
     dirty: bool,
     dirty_blink: bool,
@@ -91,6 +94,8 @@ impl Base {
             border_pattern: config.border_color.into(),
             border_pattern_focused: config.border_color_focused.into(),
             border_pattern_rejected: config.border_color_rejected.into(),
+            caps_lock_pattern: config.caps_lock_color.map(Into::into),
+            caps_lock: false,
             indicator_pattern: Pattern::get_pattern(
                 height - config.border_width,
                 config.indicator_color,
@@ -181,9 +186,26 @@ impl Base {
         self.dirty = true;
     }
 
+    pub fn set_caps_lock(&mut self, caps_lock: bool) {
+        if self.caps_lock != caps_lock {
+            self.caps_lock = caps_lock;
+            self.dirty |= self.caps_lock_pattern.is_some();
+        }
+    }
+
+    /// The color which warns about Caps Lock, when there is something to warn about: the keys
+    /// come here and they type capital letters.
+    fn caps_lock_warning(&self) -> Option<&Pattern> {
+        self.caps_lock_pattern
+            .as_ref()
+            .filter(|_| self.caps_lock && self.has_focus)
+    }
+
     fn current_border(&self) -> &Pattern {
         if self.rejected {
             &self.border_pattern_rejected
+        } else if let Some(warning) = self.caps_lock_warning() {
+            warning
         } else if self.has_focus {
             &self.border_pattern_focused
         } else {
@@ -833,6 +855,11 @@ pub struct Strings {
     horizontal_spacing: f64,
     //text_widths: Vec<f64>,
     blink_spacing: f64,
+    /// The size of the sign of Caps Lock.
+    caps_lock_width: f64,
+    caps_lock_height: f64,
+    /// How much room there is for the sign at the end of the indicator, after the text.
+    caps_lock_spacing: f64,
     layout: pango::Layout,
     show_plain: bool,
     cursor: usize,
@@ -890,9 +917,13 @@ impl Strings {
         layout.set_single_paragraph_mode(true);
 
         let blink_spacing = if content.use_cursor() { 0.0 } else { 8.0 };
+        let caps_lock_height = (text_height * 0.8).round();
         Self {
             base,
             content,
+            caps_lock_width: (caps_lock_height * 0.8).round(),
+            caps_lock_height,
+            caps_lock_spacing: 0.0,
             radius_x: strings_cfg.radius_x,
             radius_y: strings_cfg.radius_y,
             horizontal_spacing,
@@ -1198,7 +1229,14 @@ impl Strings {
     /// Makes the indicator `width` wide, or as wide as what it shows has to be when that is
     /// more.
     pub fn fill_width(&mut self, width: f64) {
-        let around = 2.0 * self.horizontal_spacing + self.blink_spacing + 2.0 * self.border_width;
+        // There is room for the sign of Caps Lock, which the text must not get under.
+        if self.caps_lock_pattern.is_some() {
+            self.caps_lock_spacing = self.caps_lock_width + self.horizontal_spacing;
+        }
+        let around = 2.0 * self.horizontal_spacing
+            + self.blink_spacing
+            + self.caps_lock_spacing
+            + 2.0 * self.border_width;
         let text_width = (width - around).floor().max(0.0);
         self.width = f64::from(self.content.fill_width(&self.layout, text_width)) + around;
     }
@@ -1255,6 +1293,17 @@ impl Strings {
         // pangocairo::show_layout_line(&cr, &self.layout.get_line_readonly(self.layout.get_line_count() - 1).unwrap());
         cr.restore().unwrap();
 
+        if self.caps_lock_spacing > 0.0 {
+            if let Some(warning) = self.caps_lock_warning() {
+                cr.translate(
+                    self.width - self.border_width - self.horizontal_spacing - self.caps_lock_width,
+                    ((self.height - self.caps_lock_height) / 2.0).round(),
+                );
+                cr.set_source(warning).unwrap();
+                Self::caps_lock_sign(cr, self.caps_lock_width, self.caps_lock_height);
+            }
+        }
+
         cr.restore().unwrap();
 
         if self.cursor_shown() {
@@ -1262,6 +1311,24 @@ impl Strings {
         }
 
         trace!("paint end");
+    }
+
+    /// Paints the sign the keyboards have on Caps Lock: an arrow up with a bar under it.
+    fn caps_lock_sign(cr: &cairo::Context, width: f64, height: f64) {
+        let head = (height * 0.5).round();
+        let bar = (height * 0.16).round().max(1.0);
+        let stem = (width * 0.25).round();
+        cr.new_path();
+        cr.move_to(width / 2.0, 0.0);
+        cr.line_to(width, head);
+        cr.line_to(width - stem, head);
+        cr.line_to(width - stem, height - 2.0 * bar);
+        cr.line_to(stem, height - 2.0 * bar);
+        cr.line_to(stem, head);
+        cr.line_to(0.0, head);
+        cr.close_path();
+        cr.rectangle(stem, height - bar, width - 2.0 * stem, bar);
+        cr.fill().unwrap();
     }
 
     pub fn on_show_selection_timeout(&mut self) {

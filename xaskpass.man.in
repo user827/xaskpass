@@ -19,6 +19,9 @@ X server otherwise. See WAYLAND_DISPLAY below.
 The passphrase can have at most 512 characters. Typed or pasted input which would make it longer is
 rejected as a whole.
 
+While Caps Lock is on, the border of the indicator has another color, and a text field which is
+as wide as the dialog shows the sign of Caps Lock at its end.
+
 \fIlabel\fR is read and the passphrase is printed in the character set of the locale. A passphrase
 with characters which that character set does not have is printed in UTF-8.
 

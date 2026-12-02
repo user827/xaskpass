@@ -110,6 +110,14 @@ impl Keyboard {
         }
     }
 
+    /// Tells if Caps Lock is on, in a layout where it has not been made something else.
+    pub fn caps_lock(&self) -> bool {
+        self.mod_name_is_active(
+            names::XKB_MOD_NAME_CAPS,
+            xkb_state_component::XKB_STATE_MODS_LOCKED,
+        )
+    }
+
     /// Tells if Ctrl is held for a shortcut with the key.
     pub fn key_has_ctrl(&self, key: Keycode) -> bool {
         unsafe { state_key_has_ctrl(self.state, key) }

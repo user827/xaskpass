@@ -525,6 +525,7 @@ pub async fn run(
     debug!("keyboard init");
     let keyboard = keyboard::x11::Keyboard::new(conn)?;
     dialog.set_keyboard(&keyboard);
+    dialog.set_caps_lock(keyboard.caps_lock());
 
     let input_cursor = if let Some(cursor_handle) = cursor_handle {
         debug!("cursor init");

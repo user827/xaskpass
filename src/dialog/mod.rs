@@ -1163,6 +1163,13 @@ impl Dialog {
         }
     }
 
+    /// Tells if Caps Lock is on. The indicator warns about it.
+    pub fn set_caps_lock(&mut self, caps_lock: bool) {
+        if let Some(indicator) = &mut self.indicator {
+            indicator.set_caps_lock(caps_lock);
+        }
+    }
+
     /// Inserts pasted text into the passphrase.
     pub fn paste(&mut self, s: &str) {
         if let Some(indicator) = &mut self.indicator {

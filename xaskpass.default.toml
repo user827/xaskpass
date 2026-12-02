@@ -112,6 +112,10 @@ border_color_focused = '#5294e2'
 # shown for a moment when input is rejected because the passphrase would get
 # too long
 border_color_rejected = '#f04a50'
+# The color of the border when Caps Lock is on and the dialog has the
+# keyboard. A text field which is as wide as the dialog also shows the sign of
+# Caps Lock at its end. 'none' to not warn about Caps Lock.
+caps_lock_color = '#e5a50a'
 indicator_color = '#d3d8e2'
 indicator_color_stop = 'none'
 # the classic indicator has no cursor to blink

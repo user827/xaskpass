@@ -858,6 +858,9 @@ pub struct IndicatorCommon {
     pub border_color: Rgba,
     pub border_color_focused: Rgba,
     pub border_color_rejected: Rgba,
+    #[serde(deserialize_with = "option_explicit_none")]
+    #[serde(serialize_with = "option_explicit_serialize")]
+    pub caps_lock_color: Option<Rgba>,
     pub indicator_color: Rgba,
     #[serde(deserialize_with = "option_explicit_none")]
     #[serde(serialize_with = "option_explicit_serialize")]
@@ -875,6 +878,7 @@ impl Default for IndicatorCommon {
             border_color: "#cfd6e6".parse().unwrap(),
             border_color_focused: "#5294e2".parse().unwrap(),
             border_color_rejected: "#f04a50".parse().unwrap(),
+            caps_lock_color: Some("#e5a50a".parse().unwrap()),
             indicator_color: "#d3d8e2".parse().unwrap(),
             indicator_color_stop: None,
         }
