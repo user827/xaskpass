@@ -106,13 +106,18 @@ fn theme_settings(theme: Theme) -> std::result::Result<toml::Table, toml::ser::E
     Ok(settings)
 }
 
+/// What the table of every button has, of every setting there is: what a button without
+/// a label has. A label is always of one button.
+fn every_button_settings(settings: &toml::Table) -> Option<&toml::Table> {
+    settings.get("dialog")?.get("clipboard_button")?.as_table()
+}
+
 /// Makes every setting there is of the settings of a theme, which do not have the table of
-/// every button. It has what a button without a label has: a label is always of one button.
+/// every button.
 fn known_settings(mut settings: toml::Table) -> toml::Table {
-    if let Some(Value::Table(dialog)) = settings.get_mut("dialog") {
-        if let Some(button) = dialog.get("clipboard_button").cloned() {
-            dialog.insert(EVERY_BUTTON.into(), button);
-        }
+    let button = every_button_settings(&settings).cloned();
+    if let (Some(Value::Table(dialog)), Some(button)) = (settings.get_mut("dialog"), button) {
+        dialog.insert(EVERY_BUTTON.into(), Value::Table(button));
     }
     settings
 }
@@ -308,7 +313,7 @@ impl Config {
         // theme has for it too.
         let defaults = theme_settings(theme).map_err(serde::de::Error::custom)?;
         let mut settings = written.clone();
-        spread_button_settings(&mut settings);
+        spread_button_settings(&mut settings, every_button_settings(&defaults));
         merge_tables(&mut settings, defaults.clone());
         Ok((settings.try_into()?, written, known_settings(defaults)))
     }
@@ -348,14 +353,16 @@ struct EveryButtonDialog {
 }
 
 /// Gives the settings of the table of every button to the buttons which do not have the
-/// setting themselves.
-fn spread_button_settings(written: &mut toml::Table) {
+/// setting themselves. Only the ones of `known` are given: a button can have a setting which
+/// the table does not, and it would get one which is told to be unknown.
+fn spread_button_settings(written: &mut toml::Table, known: Option<&toml::Table>) {
     let Some(Value::Table(dialog)) = written.get_mut("dialog") else {
         return;
     };
-    let Some(Value::Table(every)) = dialog.remove(EVERY_BUTTON) else {
+    let Some(Value::Table(mut every)) = dialog.remove(EVERY_BUTTON) else {
         return;
     };
+    every.retain(|setting, _| known.is_some_and(|known| known.contains_key(setting)));
     for button in BUTTONS {
         let button = dialog
             .entry(button)
@@ -1314,6 +1321,13 @@ mod tests {
         assert_eq!(
             unknown("[dialog.button]\nradius_x = 7\nlabel = 'a'\nradius = 2"),
             ["dialog.button.label", "dialog.button.radius"]
+        );
+        // A setting which is told to be unknown is not in use either.
+        let dialog = parse("[dialog.button]\nlabel = 'a'").dialog;
+        assert_eq!(dialog.ok_button.label, Dialog::default().ok_button.label);
+        assert_eq!(
+            dialog.plaintext_button.label,
+            Dialog::default().plaintext_button.label
         );
         // The error tells the table: the place in it is not known for a flattened one.
         let err = Config::from_toml("[dialog]\n[dialog.button]\nradius_x = 'round'").unwrap_err();
