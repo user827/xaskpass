@@ -20,6 +20,9 @@ use crate::keyboard::{self, Keyboard};
 /// How long the owner of a selection is waited for before another paste can be tried.
 const XSEL_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// The bit of `same_screen_focus` which tells that the pointer is on the screen of the window.
+const SAME_SCREEN: u8 = 0x02;
+
 /// A selection the owner has been asked for.
 struct XselRequest {
     selection: xproto::Atom,
@@ -362,6 +365,17 @@ impl<'a> XContext<'a> {
         Ok(Some(selection.value))
     }
 
+    /// Tells the dialog where the pointer is over it. The place is in the pixels of the window.
+    fn pointer_at(&mut self, dialog: &mut Dialog, x: i16, y: i16) -> Result<()> {
+        let (x, y) = self
+            .config
+            .backbuffer
+            .cr
+            .device_to_user(f64::from(x), f64::from(y))
+            .expect("cairo device_to_user");
+        dialog.handle_motion(x, y, self)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn handle_event(&mut self, dialog: &mut Dialog, event: Event) -> Result<State> {
         match event {
@@ -417,13 +431,16 @@ impl<'a> XContext<'a> {
             }
             Event::MotionNotify(me) => {
                 if me.same_screen {
-                    let (x, y) = self
-                        .config
-                        .backbuffer
-                        .cr
-                        .device_to_user(f64::from(me.event_x), f64::from(me.event_y))
-                        .expect("cairo device_to_user");
-                    dialog.handle_motion(x, y, self)?;
+                    self.pointer_at(dialog, me.event_x, me.event_y)?;
+                } else {
+                    trace!("not same screen");
+                }
+            }
+            // The pointer has not moved when the window shows up under it, or when a grab of
+            // another program ends: this is all that tells where it is then.
+            Event::EnterNotify(ee) => {
+                if ee.same_screen_focus & SAME_SCREEN != 0 {
+                    self.pointer_at(dialog, ee.event_x, ee.event_y)?;
                 } else {
                     trace!("not same screen");
                 }

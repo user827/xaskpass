@@ -369,6 +369,7 @@ pub async fn run(
                     | xproto::EventMask::BUTTON_PRESS
                     | xproto::EventMask::BUTTON_RELEASE
                     | xproto::EventMask::POINTER_MOTION
+                    | xproto::EventMask::ENTER_WINDOW
                     | xproto::EventMask::LEAVE_WINDOW
                     | xproto::EventMask::FOCUS_CHANGE,
             )
