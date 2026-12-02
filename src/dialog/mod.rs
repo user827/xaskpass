@@ -1109,6 +1109,7 @@ impl Dialog {
     }
 
     // TODO
+    #[cfg_attr(not(feature = "x11"), allow(dead_code))]
     pub fn uses_cursor(&self) -> bool {
         matches!(self.indicator, Some(Indicator::Strings(..)))
     }
@@ -1133,6 +1134,9 @@ impl Dialog {
         }
     }
 
+    /// Tells if something draws the windows on top of each other. Without it the dialog is
+    /// not seen through.
+    #[cfg_attr(not(feature = "x11"), allow(dead_code))]
     pub fn set_transparency(&mut self, enable: bool) {
         if self.transparency == enable {
             debug!("set_transparency: status not changed");

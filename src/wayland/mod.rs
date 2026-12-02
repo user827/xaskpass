@@ -15,12 +15,17 @@ use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_shm::WlShm;
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
+    Shape, WpCursorShapeDeviceV1,
+};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::{
     self, ZxdgToplevelDecorationV1,
@@ -31,7 +36,7 @@ use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 
 mod buffer;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Button};
 use crate::dialog::{self, Action, Answer, Dialog, Prompt};
 use crate::errors::{Context as _, Result, Unsupported};
 use crate::keyboard::{Keyboard, Keycode};
@@ -45,6 +50,10 @@ const REPEAT_RATE: i32 = 25;
 
 /// The keys of the compositor are numbered from this on in a keymap.
 const KEYCODE_OFFSET: u32 = 8;
+
+/// The buttons of the pointer as the kernel numbers them.
+const BTN_LEFT: u32 = 0x110;
+const BTN_MIDDLE: u32 = 0x112;
 
 /// What the compositor told and what the dialog has to do something about.
 enum Event {
@@ -79,6 +88,24 @@ enum Event {
         rate: i32,
         delay: i32,
     },
+    /// The seat got a pointer.
+    Pointer(WlPointer),
+    NoPointer,
+    /// The pointer came over the window. The place is in the coordinates of the surface.
+    PointerEnter {
+        serial: u32,
+        x: f64,
+        y: f64,
+    },
+    PointerLeave,
+    Motion {
+        x: f64,
+        y: f64,
+    },
+    Button {
+        button: u32,
+        pressed: bool,
+    },
 }
 
 /// A monitor.
@@ -101,6 +128,7 @@ struct Events {
     toplevel_size: (i32, i32),
     outputs: Vec<Output>,
     keyboard: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
 }
 
 impl Events {
@@ -145,6 +173,8 @@ impl Dispatch<WlRegistry, GlobalListContents> for Events {
 delegate_noop!(Events: WlCompositor);
 delegate_noop!(Events: WlShmPool);
 delegate_noop!(Events: ZxdgDecorationManagerV1);
+delegate_noop!(Events: WpCursorShapeManagerV1);
+delegate_noop!(Events: WpCursorShapeDeviceV1);
 // The formats of the pixels: the one we use is always there.
 delegate_noop!(Events: ignore WlShm);
 // The monitors the window is on.
@@ -315,6 +345,56 @@ impl Dispatch<WlSeat, ()> for Events {
             }
             events.push(Event::NoKeymap);
         }
+        if capabilities.contains(wl_seat::Capability::Pointer) {
+            if events.pointer.is_none() {
+                let pointer = seat.get_pointer(qh, ());
+                events.pointer = Some(pointer.clone());
+                events.push(Event::Pointer(pointer));
+            }
+        } else if let Some(pointer) = events.pointer.take() {
+            if pointer.version() >= 3 {
+                pointer.release();
+            }
+            events.push(Event::NoPointer);
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for Events {
+    fn event(
+        events: &mut Self,
+        _: &WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                serial,
+                surface_x,
+                surface_y,
+                ..
+            } => events.push(Event::PointerEnter {
+                serial,
+                x: surface_x,
+                y: surface_y,
+            }),
+            wl_pointer::Event::Leave { .. } => events.push(Event::PointerLeave),
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => events.push(Event::Motion {
+                x: surface_x,
+                y: surface_y,
+            }),
+            wl_pointer::Event::Button { button, state, .. } => {
+                let pressed = state == WEnum::Value(wl_pointer::ButtonState::Pressed);
+                events.push(Event::Button { button, pressed });
+            }
+            _ => {}
+        }
     }
 }
 
@@ -396,6 +476,14 @@ struct Context {
     repeat_delay: Duration,
     /// The time between the times a held key types. None if it types only once.
     repeat_interval: Option<Duration>,
+    cursor_shape_manager: Option<WpCursorShapeManagerV1>,
+    /// Sets the cursor of the pointer. There is none without a pointer or when the compositor
+    /// does not have the cursors by their names.
+    cursor_shape_device: Option<WpCursorShapeDeviceV1>,
+    /// Tells the compositor which time over the window a cursor is set for.
+    pointer_serial: u32,
+    /// Where the pointer is over the dialog, in the coordinates of the dialog.
+    pointer: Option<(f64, f64)>,
     startup_time: Instant,
     first_configure_received: bool,
 }
@@ -460,6 +548,21 @@ impl Context {
         })
     }
 
+    fn set_cursor(&self, shape: Shape) {
+        if let Some(device) = &self.cursor_shape_device {
+            device.set_shape(self.pointer_serial, shape);
+        }
+    }
+
+    /// The place in the coordinates of the dialog, given in the ones of the surface.
+    fn to_dialog(&self, x: f64, y: f64) -> (f64, f64) {
+        self.backbuffer
+            .cr
+            .device_to_user(x, y)
+            .expect("cairo device_to_user")
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn handle_event(&mut self, dialog: &mut Dialog, event: Event) -> Result<State> {
         match event {
             Event::Configure {
@@ -537,6 +640,60 @@ impl Context {
                 }
             }
             Event::RepeatInfo { rate, delay } => self.set_repeat_info(rate, delay),
+            Event::Pointer(pointer) => {
+                self.cursor_shape_device = self
+                    .cursor_shape_manager
+                    .as_ref()
+                    .map(|manager| manager.get_pointer(&pointer, &self.qh, ()));
+            }
+            Event::NoPointer => {
+                debug!("no pointer");
+                if let Some(device) = self.cursor_shape_device.take() {
+                    device.destroy();
+                }
+                if self.pointer.take().is_some() {
+                    dialog.handle_leave(self)?;
+                }
+            }
+            Event::PointerEnter { serial, x, y } => {
+                self.pointer_serial = serial;
+                // The cursor is what the window the pointer came from left it as.
+                self.set_cursor(Shape::Default);
+                let (x, y) = self.to_dialog(x, y);
+                self.pointer = Some((x, y));
+                dialog.handle_motion(x, y, self)?;
+            }
+            // No motion tells that the pointer is not over anything in the dialog anymore.
+            Event::PointerLeave => {
+                self.pointer = None;
+                dialog.handle_leave(self)?;
+            }
+            Event::Motion { x, y } => {
+                let (x, y) = self.to_dialog(x, y);
+                self.pointer = Some((x, y));
+                dialog.handle_motion(x, y, self)?;
+            }
+            Event::Button { button, pressed } => {
+                trace!(
+                    "button {}: {button:#x}",
+                    if pressed { "press" } else { "release" }
+                );
+                let Some((x, y)) = self.pointer else {
+                    return Ok(State::Continue);
+                };
+                let button = match button {
+                    BTN_LEFT => Button::Left,
+                    BTN_MIDDLE => Button::Middle,
+                    _ => Button::Other,
+                };
+                let action = dialog.handle_button_press(button, x, y, !pressed, self)?;
+                match action {
+                    Action::Ok => return Ok(State::Ready),
+                    Action::Cancel => return Ok(State::Cancelled),
+                    Action::Nothing => {}
+                    _ => unreachable!(),
+                }
+            }
         }
         Ok(State::Continue)
     }
@@ -639,10 +796,13 @@ impl Backend for Context {
     }
 
     fn set_default_cursor(&mut self) -> Result<()> {
+        self.set_cursor(Shape::Default);
         Ok(())
     }
 
     fn set_input_cursor(&mut self) -> Result<()> {
+        trace!("set input cursor");
+        self.set_cursor(Shape::Text);
         Ok(())
     }
 
@@ -702,12 +862,16 @@ pub async fn run(
     let compositor: WlCompositor = bind(&globals, &qh, 1..=4)?;
     let shm: WlShm = bind(&globals, &qh, 1..=1)?;
     let wm_base: XdgWmBase = bind(&globals, &qh, 1..=1)?;
-    // A held key is told to repeat from the version 4 on.
+    // How a held key repeats is told from the version 4 on.
     let seat: Option<WlSeat> = globals.bind(&qh, 1..=5, ()).ok();
     if seat.is_none() {
-        warn!("the compositor has no seat: there is no keyboard to type with");
+        warn!("the compositor has no seat: there is no keyboard and no pointer");
     }
     let decoration_manager: Option<ZxdgDecorationManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let cursor_shape_manager: Option<WpCursorShapeManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+    if cursor_shape_manager.is_none() {
+        debug!("the compositor does not have the cursors by their names: the cursor is not set");
+    }
     globals.contents().with_list(|list| {
         for global in list.iter().filter(|g| g.interface == "wl_output") {
             // The mode has been there from the beginning.
@@ -785,6 +949,10 @@ pub async fn run(
         repeat: None,
         repeat_delay: Duration::ZERO,
         repeat_interval: None,
+        cursor_shape_manager,
+        cursor_shape_device: None,
+        pointer_serial: 0,
+        pointer: None,
         startup_time,
         first_configure_received: false,
     };
