@@ -78,8 +78,10 @@ Wayland does not let a program do everything X11 does:
 * The cursor changes over the passphrase only with a compositor which has the
   cursor shape protocol.
 
-The dialog is painted in the scale of the compositor, a fractional one too.
-`dialog.scale` scales it on top of that.
+With Wayland the dialog is painted in the scale of the compositor, a fractional
+one too. With X11 it is scaled by the X resource `Xft.dpi`, which the other
+programs follow too: 96 is no scale and 144 makes everything one and a half
+times as large. `dialog.scale` scales the dialog on top of these.
 
 ## Configuration
 

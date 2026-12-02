@@ -2,7 +2,7 @@
 
 use std::os::unix::ffi::OsStrExt as _;
 
-use log::debug;
+use log::{debug, warn};
 use tokio::io::unix::AsyncFd;
 use tokio::time::Instant;
 use x11rb::connection::{Connection as _, RequestConnection as _};
@@ -13,6 +13,7 @@ use x11rb::{atom_manager, properties};
 // for change_propertyN()
 use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::render::{self, ConnectionExt as _, PictType};
+use x11rb::resource_manager::Database;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
@@ -206,6 +207,33 @@ fn find_xcb_visualtype(conn: &Connection, visual_id: u32) -> Option<xproto::Visu
     None
 }
 
+/// The resolution the sizes of the dialog are for. This is the one the X programs take as
+/// having no scale.
+const DPI: f64 = 96.0;
+
+/// A resolution which would make the dialog larger or smaller than this many times is not
+/// followed: it is a mistake rather than a monitor.
+const MAX_DPI_SCALE: f64 = 16.0;
+
+/// How many times larger the dialog is to be for the resolution the user has set for the
+/// fonts. That is what the other programs scale themselves with. `None` tells there is nothing
+/// to scale.
+fn dpi_scale(resource_db: &Database) -> Option<f64> {
+    let dpi = resource_db.get_string("Xft.dpi", "")?;
+    let scale = dpi.trim().parse::<f64>().ok().map(|dpi| dpi / DPI);
+    match scale {
+        Some(scale) if (1.0 / MAX_DPI_SCALE..=MAX_DPI_SCALE).contains(&scale) =>
+        {
+            #[allow(clippy::float_cmp)]
+            (scale != 1.0).then_some(scale)
+        }
+        _ => {
+            warn!("Xft.dpi is not a resolution: {dpi}");
+            None
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub async fn run(
     config: config::Config,
@@ -248,7 +276,17 @@ pub async fn run(
         screen.height_in_millimeters, screen.width_in_millimeters
     );
 
-    // Asked for this early so that the answer is there when the dialog gets laid out.
+    // Asked for these early so that the answers are there when the dialog gets laid out.
+    // The resources are always in the root window of the first screen.
+    let request = Database::GET_RESOURCE_DATABASE;
+    let resources = conn.get_property(
+        request.delete,
+        setup.roots.first().unwrap_or(screen).root,
+        request.property,
+        request.type_,
+        request.long_offset,
+        request.long_length,
+    )?;
     let monitors = if conn
         .extension_information(randr::X11_EXTENSION_NAME)?
         .is_some()
@@ -278,6 +316,13 @@ pub async fn run(
     let surface = backbuffer::XcbSurface::new(conn, screen.root, depth, &visual_type, 1, 1)?;
     let backbuffer = backbuffer::Backbuffer::new(conn, screen.root, surface)?;
     conn.flush()?;
+    debug!("loading x11 resources");
+    let resource_db = Database::new_from_default(&resources.reply()?, gethostname::gethostname());
+    if let Some(scale) = dpi_scale(&resource_db) {
+        debug!("scale {scale} from Xft.dpi");
+        // The scale of the configuration comes on top of this.
+        backbuffer.cr.scale(scale, scale);
+    }
     let mut dialog = dialog::Dialog::new(
         config.dialog,
         // TODO should be private
@@ -467,10 +512,7 @@ pub async fn run(
         (false, None)
     };
 
-    let resource_db;
     let cursor_handle = if dialog.uses_cursor() {
-        debug!("loading x11 resources");
-        resource_db = x11rb::resource_manager::new_from_default(conn)?;
         debug!("initializing cursor handle");
         Some(x11rb::cursor::Handle::new(conn, screen_num, &resource_db)?)
     } else {
@@ -523,4 +565,31 @@ pub async fn run(
     debug!("init took {}ms", startup_time.elapsed().as_millis());
 
     xcontext.run_events(dialog).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scale(resources: &str) -> Option<f64> {
+        dpi_scale(&Database::new_from_data(resources.as_bytes()))
+    }
+
+    #[test]
+    fn scale_from_dpi() {
+        assert_eq!(scale("Xft.dpi: 144\n"), Some(1.5));
+        assert_eq!(scale("Xft.dpi:\t192.0 \n"), Some(2.0));
+        assert_eq!(scale("Xft.dpi: 72\n"), Some(0.75));
+        assert_eq!(scale("*dpi: 120\n"), Some(1.25));
+    }
+
+    #[test]
+    fn no_scale_from_dpi() {
+        assert_eq!(scale(""), None);
+        assert_eq!(scale("Xft.dpi: 96\n"), None);
+        assert_eq!(scale("Xcursor.size: 48\n"), None);
+        for dpi in ["", "0", "-144", "big", "nan", "inf", "1", "96000"] {
+            assert_eq!(scale(&format!("Xft.dpi: {dpi}\n")), None, "{dpi}");
+        }
+    }
 }

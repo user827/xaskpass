@@ -43,8 +43,8 @@ close_label = 'Close'
 input_timeout = 30
 indicator_label = 'Secret:'
 indicator_label_foreground = '#5c616c'
-# Scales everything in the dialog. With Wayland this is on top of the scale of
-# the compositor.
+# Scales everything in the dialog. This is on top of the scale of the
+# compositor with Wayland, and of the X resource Xft.dpi with X11.
 scale = 'none'
 
 [dialog.layout_opts]
