@@ -6,4 +6,11 @@
 #![allow(unnecessary_transmutes)]
 #![allow(clippy::all, clippy::pedantic)]
 
+// The file build.rs writes with the feature x11 has the X11 part of xkbcommon too.
+#[cfg(feature = "x11")]
+include!(concat!(
+    env!("XASKPASS_BUILD_HEADER_DIR"),
+    "/xkbcommon-x11.rs"
+));
+#[cfg(not(feature = "x11"))]
 include!(concat!(env!("XASKPASS_BUILD_HEADER_DIR"), "/xkbcommon.rs"));

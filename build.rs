@@ -90,11 +90,19 @@ fn main() {
         &[("xkbcommon", "0.10")]
     };
 
+    // The bindings are not the same with the X11 part. A file of its own for them keeps a
+    // build from using the ones which were kept from a build with other features.
+    let xkbcommon_bindings = if x11 {
+        "xkbcommon-x11.rs"
+    } else {
+        "xkbcommon.rs"
+    };
+
     let deps = [
         (
             xkbcommon_libs,
             &[
-                ("src/keyboard/ffi.h", "xkbcommon.rs", "xkb_.*|XKB_.*"),
+                ("src/keyboard/ffi.h", xkbcommon_bindings, "xkb_.*|XKB_.*"),
                 ("src/keyboard/ffi_names.h", "xkbcommon-names.rs", ".*"),
                 ("src/keyboard/ffi_keysyms.h", "xkbcommon-keysyms.rs", ".*"),
             ] as &[(&str, &str, &str)],
