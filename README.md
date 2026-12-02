@@ -10,13 +10,24 @@ to make sure the password stays in the memory for the shortest time.
 
 [x11-ssh-askpass]: https://archlinux.org/packages/extra/x86_64/x11-ssh-askpass/
 
-<p align="center">
-<img src="res/circle.png">
-</p>
+Light theme | Dark theme
+:-------:|:-------:
+![](res/light.png) | ![](res/dark.png)
 
-Classic indicator | Strings/Asterisk | Strings/Disco
-:-------:|:-------:|:-------:
-![](res/classic.png) | ![](res/asterisk.png) | ![](res/disco.png)
+The passphrase is typed into a text field by default. The other indicators
+only show that something is typed, and the theme `Arc` is the look the dialog
+had before:
+
+Circle indicator | Classic indicator
+:-------:|:-------:
+![](res/circle.png) | ![](res/classic.png)
+
+Strings/Disco | Arc theme with the Circle indicator
+:-------:|:-------:
+![](res/disco.png) | ![](res/arc.png)
+
+The pictures are from a Wayland compositor which draws no frame around the
+window. Elsewhere the window has the title bar and the borders of the desktop.
 
 ## Installation and building
 In Arch Linux the easiest way to install is to use the [aur package](https://aur.archlinux.org/packages/xaskpass).
