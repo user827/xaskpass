@@ -13,7 +13,7 @@ pub enum Button {
 }
 
 pub trait Backend {
-    fn keyboard(&self) -> &Keyboard<'_>;
+    fn keyboard(&self) -> &Keyboard;
 
     fn set_default_cursor(&mut self) -> Result<()>;
 

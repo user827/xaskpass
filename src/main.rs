@@ -523,7 +523,7 @@ async fn run_xcontext(
     dialog.set_transparency(transparency);
 
     debug!("keyboard init");
-    let keyboard = keyboard::Keyboard::new(conn)?;
+    let keyboard = keyboard::x11::Keyboard::new(conn)?;
     dialog.set_keyboard(&keyboard);
 
     let input_cursor = if let Some(cursor_handle) = cursor_handle {

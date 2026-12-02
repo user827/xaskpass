@@ -14,7 +14,7 @@ use crate::backbuffer::Backbuffer;
 use crate::backend::{Backend, Button};
 use crate::dialog::{Action, Answer, Dialog};
 use crate::errors::{Error, Result, Unsupported};
-use crate::keyboard::Keyboard;
+use crate::keyboard::{self, Keyboard};
 use crate::Connection;
 
 /// How long the owner of a selection is waited for before another paste can be tried.
@@ -38,7 +38,7 @@ pub struct Config<'a> {
     pub xfd: &'a AsyncFd<Connection>,
     pub backbuffer: Backbuffer<'a>,
     pub window: WindowWrapper<&'a Connection>,
-    pub keyboard: Keyboard<'a>,
+    pub keyboard: keyboard::x11::Keyboard<'a>,
     pub atoms: crate::AtomCollection,
     pub width: u16,
     pub height: u16,
@@ -588,7 +588,7 @@ impl<'a> XContext<'a> {
 }
 
 impl Backend for XContext<'_> {
-    fn keyboard(&self) -> &Keyboard<'_> {
+    fn keyboard(&self) -> &Keyboard {
         &self.config.keyboard
     }
 
