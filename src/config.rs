@@ -548,12 +548,17 @@ pub struct Layout {
 
 impl Layout {
     pub fn horizontal_spacing(&self, text_height: f64) -> f64 {
-        self.horizontal_spacing
-            .unwrap_or_else(|| (text_height / 1.7).round())
+        self.horizontal_spacing_or((text_height / 1.7).round())
     }
     pub fn vertical_spacing(&self, text_height: f64) -> f64 {
-        self.vertical_spacing
-            .unwrap_or_else(|| (text_height / 1.7).round())
+        self.vertical_spacing_or((text_height / 1.7).round())
+    }
+    /// The spacing of a layout which has another one by itself than the other layouts.
+    pub fn horizontal_spacing_or(&self, default: f64) -> f64 {
+        self.horizontal_spacing.unwrap_or(default)
+    }
+    pub fn vertical_spacing_or(&self, default: f64) -> f64 {
+        self.vertical_spacing.unwrap_or(default)
     }
 }
 

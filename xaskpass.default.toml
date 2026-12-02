@@ -48,7 +48,9 @@ indicator_label_foreground = '#5c616c'
 scale = 'none'
 
 [dialog.layout_opts]
-# one of Center, TopRight, BottomLeft, MiddleCompact
+# One of Center, Form, TopRight, BottomLeft, MiddleCompact. Form has the
+# indicator and the buttons as wide as the dialog, and it is the one which
+# looks right with a Strings indicator.
 layout = 'Center'
 # Sizes are in pixels. Fractional numbers can be used instead of integers but these
 # might result in blurry lines. 'none' to calculate from font height.
@@ -172,5 +174,7 @@ strings = [
 asterisk = "*"
 # one of 'Left', 'Center' or 'Right'
 alignment = 'Center'
+# How many asterisks wide the indicator is. With the Form layout it is as wide
+# as the dialog, but not narrower than min_count.
 min_count = 10
 max_count = 20

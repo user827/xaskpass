@@ -804,6 +804,14 @@ impl StringType {
         }
     }
 
+    /// Makes the text `width` wide, or as wide as it has to be when that is more.
+    pub fn fill_width(&mut self, layout: &pango::Layout, width: f64) -> i32 {
+        let needed = self.for_width(layout, width);
+        let width = needed.max(width as i32);
+        layout.set_width(width * pango::SCALE);
+        width
+    }
+
     pub fn set_text(&mut self, layout: &pango::Layout, pass: &SecBuf<char>, show_paste: bool) {
         match self {
             Self::Disco(disco) => disco.set_text(layout, pass, show_paste),
@@ -1185,6 +1193,14 @@ impl Strings {
             + 2.0 * self.horizontal_spacing
             + self.blink_spacing
             + 2.0 * self.border_width;
+    }
+
+    /// Makes the indicator `width` wide, or as wide as what it shows has to be when that is
+    /// more.
+    pub fn fill_width(&mut self, width: f64) {
+        let around = 2.0 * self.horizontal_spacing + self.blink_spacing + 2.0 * self.border_width;
+        let text_width = (width - around).floor().max(0.0);
+        self.width = f64::from(self.content.fill_width(&self.layout, text_width)) + around;
     }
 
     pub fn toggle_plaintext(&mut self) {

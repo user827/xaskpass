@@ -8,6 +8,7 @@ use crate::config;
 pub enum Layout {
     BottomLeft,
     Center,
+    Form,
     MiddleCompact,
     TopRight,
 }
@@ -17,10 +18,175 @@ impl Layout {
         match self {
             Layout::TopRight => top_right,
             Layout::Center => center,
+            Layout::Form => form,
             Layout::BottomLeft => bottom_left,
             Layout::MiddleCompact => middle_compact,
         }
     }
+}
+
+impl Layout {
+    /// The layout of a dialog without an indicator.
+    pub fn get_message_fn(self) -> fn(&config::Layout, &mut Components) -> (f64, f64) {
+        match self {
+            Layout::Form => form_message,
+            Layout::TopRight | Layout::Center | Layout::BottomLeft | Layout::MiddleCompact => {
+                message
+            }
+        }
+    }
+}
+
+/// The spaces of the form layout: around everything horizontally and vertically, and between
+/// two things which are side by side. The ones of the other layouts are too small for it.
+fn form_spacing(config: &config::Layout, text_height: f64) -> (f64, f64, f64) {
+    (
+        config.horizontal_spacing_or((text_height * 1.3).round()),
+        config.vertical_spacing_or((text_height * 1.1).round()),
+        (text_height / 3.0).round(),
+    )
+}
+
+/// Puts the buttons of the dialog in a row which is `width` wide, each of them as wide as the
+/// others. They fill the row, but in a wide dialog they would be much wider than a button is:
+/// there they have a width of their own at the end of the row. Returns the height of the row.
+fn form_buttons(
+    components: &mut Components,
+    count: usize,
+    x: f64,
+    y: f64,
+    width: f64,
+    gap: f64,
+) -> f64 {
+    /// How many text heights wide a button can get, and how wide it is when it would get wider.
+    const MAX_WIDTH: f64 = 12.0;
+    const OWN_WIDTH: f64 = 8.0;
+
+    let text_height = components.text_height;
+    let buttons = &mut components.buttons[..count];
+    let count = buttons.iter().fold(0.0, |count, _| count + 1.0);
+    // floor so that the buttons start at whole pixels
+    let mut button_width = ((width - gap * (count - 1.0)) / count).floor();
+    if button_width > (MAX_WIDTH * text_height).round() {
+        let natural = buttons.iter().map(|b| b.width).fold(0.0, f64::max);
+        button_width = natural.max((OWN_WIDTH * text_height).round());
+    }
+    let mut height: f64 = 0.0;
+    // From the end, where the last one is whatever was left over.
+    let mut end = x + width;
+    for b in buttons.iter_mut().rev() {
+        b.interior_width = button_width - 2.0 * b.config.border_width;
+        b.calc_total_extents();
+        b.x = end - b.width;
+        b.y = y;
+        end = b.x - gap;
+        height = height.max(b.height);
+    }
+    height
+}
+
+/// The label, below it the indicator as wide as the dialog with its buttons at its end, and
+/// the buttons of the dialog as wide as the dialog below them.
+pub fn form(
+    config: &config::Layout,
+    components: &mut Components,
+    indicator: &mut Indicator,
+) -> (f64, f64) {
+    let (horizontal_spacing, vertical_spacing, gap) = form_spacing(config, components.text_height);
+    components.calc_label_extents(config, 2.0 * horizontal_spacing);
+
+    let has_plaintext = indicator.has_plaintext();
+    // The buttons of a text field are as high as it.
+    let height = has_plaintext.then_some(indicator.height);
+    let mut after = components.clipboard().width + gap;
+    if has_plaintext {
+        after += components.plaintext().width + gap;
+    }
+    let before = if matches!(indicator, Indicator::Circle(..)) {
+        components.indicator_label().calc_extents(None, None, false);
+        components.indicator_label().width + gap
+    } else {
+        0.0
+    };
+    let buttons_width = components.ok().width + components.cancel().width + gap;
+    let mut width = components.label().width.max(buttons_width);
+    indicator.fill_width(width - before - after);
+    width = width.max(before + indicator.width + after);
+
+    let placement = components.label().placement();
+    components.label().x =
+        horizontal_spacing + ((width - components.label().width) * placement).floor();
+    components.label().y = vertical_spacing;
+
+    let row_y = components.label().y + components.label().height + (vertical_spacing * 0.6).round();
+    let mut side_buttons = vec![2];
+    if has_plaintext {
+        side_buttons.push(3);
+    }
+    let mut row_height = indicator.height;
+    for &i in &side_buttons {
+        let b = &mut components.buttons[i];
+        if let Some(height) = height {
+            b.interior_height = height - 2.0 * b.config.border_width;
+            b.calc_total_extents();
+        }
+        row_height = row_height.max(b.height);
+    }
+    if before > 0.0 {
+        row_height = row_height.max(components.indicator_label().height);
+    }
+    let middle = |height: f64| row_y + ((row_height - height) / 2.0).floor();
+    let mut x = horizontal_spacing;
+    if before > 0.0 {
+        let label_height = components.indicator_label().height;
+        components.indicator_label().x = x;
+        components.indicator_label().y = middle(label_height);
+        x += before;
+    }
+    indicator.x = x;
+    indicator.y = middle(indicator.height);
+    x += indicator.width;
+    for &i in &side_buttons {
+        let b = &mut components.buttons[i];
+        b.x = x + gap;
+        b.y = middle(b.height);
+        x = b.x + b.width;
+    }
+
+    let button_y = row_y + row_height + (vertical_spacing * 1.2).round();
+    let button_height = form_buttons(components, 2, horizontal_spacing, button_y, width, gap);
+    (
+        width + 2.0 * horizontal_spacing,
+        button_y + button_height + vertical_spacing,
+    )
+}
+
+/// The form layout of a dialog without an indicator: the label with the buttons as wide as
+/// the dialog below it.
+pub fn form_message(config: &config::Layout, components: &mut Components) -> (f64, f64) {
+    let (horizontal_spacing, vertical_spacing, gap) = form_spacing(config, components.text_height);
+    components.calc_label_extents(config, 2.0 * horizontal_spacing);
+    let count = components.buttons.len();
+    // A gap after every button but the last one.
+    let buttons_width = components
+        .buttons
+        .iter()
+        .map(|b| b.width + gap)
+        .sum::<f64>()
+        - gap;
+    let width = components.label().width.max(buttons_width);
+
+    let placement = components.label().placement();
+    components.label().x =
+        horizontal_spacing + ((width - components.label().width) * placement).floor();
+    components.label().y = vertical_spacing;
+    let button_y =
+        components.label().y + components.label().height + (vertical_spacing * 1.2).round();
+    let button_height = form_buttons(components, count, horizontal_spacing, button_y, width, gap);
+    (
+        width + 2.0 * horizontal_spacing,
+        button_y + button_height + vertical_spacing,
+    )
 }
 
 pub fn bottom_left(

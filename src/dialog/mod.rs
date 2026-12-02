@@ -351,6 +351,16 @@ impl Indicator {
             Self::Classic(i) => i.for_width(width),
         }
     }
+
+    /// Makes an indicator which can be of any width `width` wide. The others are given their
+    /// own width, which is not more than `width` if they can be that narrow.
+    pub fn fill_width(&mut self, width: f64) {
+        match self {
+            Self::Strings(i) => i.fill_width(width),
+            Self::Circle(..) => {}
+            Self::Classic(i) => i.for_width(width),
+        }
+    }
 }
 
 impl Deref for Indicator {
@@ -425,6 +435,13 @@ impl Label {
         match self {
             Self::TextLabel(l) => l.paint(cr),
             Self::ClipboardLabel(l) => l.paint(cr),
+        }
+    }
+    /// Where the label is in a space which is wider than it: 0 at the left, 1 at the right.
+    fn placement(&self) -> f64 {
+        match self {
+            Self::TextLabel(l) => l.placement(),
+            Self::ClipboardLabel(..) => 0.5,
         }
     }
     pub fn cairo_context_changed(&self, cr: &cairo::Context) {
@@ -588,6 +605,21 @@ impl TextLabel {
         self.yoff = f64::from(rect.y());
         self.rectangle.width = f64::from(rect.width());
         self.rectangle.height = f64::from(rect.height());
+    }
+
+    /// Where the text is in a space which is wider than it: 0 at the left, 1 at the right.
+    /// The alignment is the one of the text, and text which is written from the right has its
+    /// start there.
+    fn placement(&self) -> f64 {
+        let rtl = self
+            .layout
+            .line_readonly(0)
+            .is_some_and(|line| line.resolved_direction() == pango::Direction::Rtl);
+        match (self.layout.alignment(), rtl) {
+            (pango::Alignment::Center, _) => 0.5,
+            (pango::Alignment::Right, false) | (pango::Alignment::Left, true) => 1.0,
+            _ => 0.0,
+        }
     }
 
     pub fn paint(&self, cr: &cairo::Context) {
@@ -1065,15 +1097,10 @@ impl Dialog {
                 .0,
         };
 
-        debug!(
-            "layout: vertical_spacing: {}, horizontal_spacing: {}",
-            config.layout_opts.horizontal_spacing(text_height),
-            config.layout_opts.vertical_spacing(text_height)
-        );
         let (width, height) = if let Some(indicator) = &mut indicator {
             config.layout_opts.layout.get_fn()(&config.layout_opts, &mut components, indicator)
         } else {
-            layout::message(&config.layout_opts, &mut components)
+            config.layout_opts.layout.get_message_fn()(&config.layout_opts, &mut components)
         };
 
         let mut buttons = components.buttons;
