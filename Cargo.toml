@@ -18,7 +18,7 @@ exclude = [
 [features]
 default = ["wayland", "x11"]
 # Show the dialog with a Wayland compositor.
-wayland = ["dep:wayland-client", "dep:wayland-protocols"]
+wayland = ["dep:wayland-client", "dep:wayland-cursor", "dep:wayland-protocols"]
 # Show the dialog with an X server.
 x11 = ["dep:x11rb", "cairo-rs/xcb"]
 
@@ -29,6 +29,7 @@ thiserror = { version = "2.0.16" }
 tokio = { version = "1.53.3", features = [ "net", "rt", "macros", "signal", "time" ] }
 x11rb = { version = "0.14.0", optional = true, features = [ "allow-unsafe-code", "present", "xkb", "resource_manager", "cursor", "render", "xfixes", "randr", "extra-traits", "dri3" ] }
 wayland-client = { version = "0.31.15", optional = true }
+wayland-cursor = { version = "0.31.14", optional = true }
 wayland-protocols = { version = "0.32", optional = true, features = [ "client", "staging", "unstable" ] }
 pangocairo = "0.22"
 pango = { version = "0.22.9", features = [ "v1_50" ] }

@@ -87,8 +87,6 @@ Wayland does not let a program do everything X11 does:
 * The window has a title bar only when the compositor draws one. GNOME, for
   example, does not. The dialog then has rounded corners and a border of its
   own, which `dialog.radius` and `dialog.border_width` set.
-* The cursor changes over the passphrase only with a compositor which has the
-  cursor shape protocol.
 
 With Wayland the dialog is painted in the scale of the compositor, a fractional
 one too. With X11 it is scaled by the X resource `Xft.dpi`, which the other

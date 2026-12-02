@@ -42,6 +42,7 @@ use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 use zeroize::Zeroize as _;
 
 mod buffer;
+mod cursor;
 mod selection;
 
 use crate::backend::{Backend, Button};
@@ -50,6 +51,7 @@ use crate::errors::{Context as _, Result, Unsupported};
 use crate::keyboard::{Keyboard, Keycode};
 use crate::{bail, charset, config, Opts};
 use buffer::{Backbuffer, Scaling, SCALE_UNIT};
+use cursor::Cursors;
 use selection::{Offer, Paste, Progress, Selection};
 
 /// How a held key types again when the compositor does not tell it: after this many
@@ -589,6 +591,10 @@ struct Context {
     /// Sets the cursor of the pointer. There is none without a pointer or when the compositor
     /// does not have the cursors by their names.
     cursor_shape_device: Option<WpCursorShapeDeviceV1>,
+    /// The cursors as pictures, when the compositor does not have them by their names.
+    cursors: Option<Cursors>,
+    /// The pointer the pictures are set for.
+    wl_pointer: Option<WlPointer>,
     /// Tells the compositor which time over the window a cursor is set for.
     pointer_serial: u32,
     /// Where the pointer is over the dialog, in the coordinates of the dialog.
@@ -665,9 +671,18 @@ impl Context {
         })
     }
 
-    fn set_cursor(&self, shape: Shape) {
+    fn set_cursor(&mut self, shape: Shape) {
         if let Some(device) = &self.cursor_shape_device {
             device.set_shape(self.pointer_serial, shape);
+        } else if let (Some(cursors), Some(pointer)) = (&mut self.cursors, &self.wl_pointer) {
+            cursors.set(
+                &self.conn,
+                &self.shm,
+                pointer,
+                self.pointer_serial,
+                shape,
+                self.backbuffer.scale(),
+            );
         }
     }
 
@@ -795,9 +810,11 @@ impl Context {
                     .cursor_shape_manager
                     .as_ref()
                     .map(|manager| manager.get_pointer(&pointer, &self.qh, ()));
+                self.wl_pointer = Some(pointer);
             }
             Event::NoPointer => {
                 debug!("no pointer");
+                self.wl_pointer = None;
                 if let Some(device) = self.cursor_shape_device.take() {
                     device.destroy();
                 }
@@ -1106,9 +1123,11 @@ pub async fn run(
         warn!("the compositor has no seat: there is no keyboard and no pointer");
     }
     let cursor_shape_manager: Option<WpCursorShapeManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
-    if cursor_shape_manager.is_none() {
-        debug!("the compositor does not have the cursors by their names: the cursor is not set");
-    }
+    // Without a cursor from us the pointer keeps the one of the window it came from.
+    let cursors = cursor_shape_manager.is_none().then(|| {
+        debug!("the compositor does not have the cursors by their names");
+        Cursors::new(&compositor, &qh)
+    });
     events.outputs = outputs(&globals, &qh);
     // Only a passphrase can be pasted.
     if let (Some(seat), Prompt::Entry) = (&seat, prompt) {
@@ -1188,6 +1207,8 @@ pub async fn run(
         repeat_interval: None,
         cursor_shape_manager,
         cursor_shape_device: None,
+        cursors,
+        wl_pointer: None,
         pointer_serial: 0,
         pointer: None,
         clipboard: None,
