@@ -400,8 +400,8 @@ fn color(color: &str) -> Rgba {
 pub enum WindowSystem {
     /// Wayland when the environment tells about a compositor and X11 otherwise.
     Auto,
-    X11,
     Wayland,
+    X11,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

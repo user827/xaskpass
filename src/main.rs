@@ -25,8 +25,8 @@ mod wayland;
 #[cfg(feature = "x11")]
 mod x11;
 
-#[cfg(not(any(feature = "x11", feature = "wayland")))]
-compile_error!("there is nothing to show the dialog with: enable the feature x11 or wayland");
+#[cfg(not(any(feature = "wayland", feature = "x11")))]
+compile_error!("there is nothing to show the dialog with: enable the feature wayland or x11");
 
 use dialog::{Answer, Prompt};
 use errors::{Context as _, Result};

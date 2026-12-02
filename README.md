@@ -2,7 +2,7 @@
 [![AUR version](https://img.shields.io/aur/version/xaskpass)](https://aur.archlinux.org/packages/xaskpass/)
 [![Crate](https://img.shields.io/crates/v/xaskpass.svg)](https://crates.io/crates/xaskpass)
 
-Xaskpass is a lightweight passphrase dialog for X11 and Wayland with extensive configuration
+Xaskpass is a lightweight passphrase dialog for Wayland and X11 with extensive configuration
 options that is implemented without relying on heavy GUI libraries. It aims to
 be a successor to the similar but now old [x11-ssh-askpass] by preserving
 its fast startup time while modernizing some features such as fonts. It also tries
@@ -57,7 +57,7 @@ For example in Arch Linux you can run:
 pacman -S libxkbcommon libxkbcommon-x11 libxcb pango cairo clang
 ```
 
-The dialog is built for both X11 and Wayland. Wayland needs no library of its
+The dialog is built for both Wayland and X11. Wayland needs no library of its
 own. To build for only one of them, name it as the only feature. Without `x11`
 libxcb and libxkbcommon-x11 are not needed:
 ```sh
@@ -73,7 +73,7 @@ dialog only asks yes or no, for example when a key added with `ssh-add -c` is
 used, and with `none` it only shows a notification, for example when a security
 key waits to be touched.
 
-## X11 and Wayland
+## Wayland and X11
 
 The dialog is shown with a Wayland compositor when the environment tells about
 one in `WAYLAND_DISPLAY`, and with an X server otherwise. The setting

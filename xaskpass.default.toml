@@ -14,7 +14,7 @@ show_hostname = true
 resizable = false
 # setting this to other than 32 uses the root depth. Only with X11.
 depth = 32
-# What the dialog is shown with: 'X11', 'Wayland' or 'Auto', which is Wayland
+# What the dialog is shown with: 'Wayland', 'X11' or 'Auto', which is Wayland
 # when the environment tells about a compositor and X11 otherwise.
 window_system = 'Auto'
 

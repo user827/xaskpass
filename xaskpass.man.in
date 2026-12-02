@@ -1,6 +1,6 @@
 .TH XASKPASS "1" "December 2026" "xaskpass {VERSION}" "User Commands"
 .SH NAME
-xaskpass \- a lightweight passphrase dialog
+xaskpass \- a lightweight passphrase dialog for Wayland and X11
 .SH "SYNOPSIS"
 .B xaskpass
 .RI [\| options \|]

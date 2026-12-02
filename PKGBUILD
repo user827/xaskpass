@@ -1,7 +1,7 @@
 # Maintainer: user827 <user827@users.noreply.github.com>
 
 pkgname=xaskpass
-pkgdesc="A lightweight passphrase dialog"
+pkgdesc="A lightweight passphrase dialog for Wayland and X11"
 url="https://github.com/user827/xaskpass.git"
 # Taken from the checkout. With no pkgver() makepkg leaves this file alone
 pkgver=$(git describe | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g')
