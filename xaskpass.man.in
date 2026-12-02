@@ -1,4 +1,4 @@
-.TH XASKPASS "1" "November 2026" "xaskpass {VERSION}" "User Commands"
+.TH XASKPASS "1" "December 2026" "xaskpass {VERSION}" "User Commands"
 .SH NAME
 xaskpass \- a lightweight passphrase dialog
 .SH "SYNOPSIS"
@@ -12,6 +12,9 @@ SSH_ASKPASS and SUDO_ASKPASS respectively.
 
 \fBssh\fR(1) can also ask only for a confirmation or show a notification with the dialog. See
 SSH_ASKPASS_PROMPT below.
+
+The dialog is shown with a Wayland compositor when the environment tells about one, and with an
+X server otherwise. See WAYLAND_DISPLAY below.
 
 The passphrase can have at most 512 characters. Typed or pasted input which would make it longer is
 rejected as a whole.
@@ -64,6 +67,16 @@ for yes and no, [Enter] answers yes and [Escape] no, and nothing is printed. Wit
 \fInone\fR \fIlabel\fR is a notification: the dialog has only a button to close it, [Escape] closes
 it too, and it does not time out. With any other value a passphrase is asked for. The keyboard is
 grabbed only for a passphrase.
+.TP
+WAYLAND_DISPLAY
+The Wayland compositor to show the dialog with. It is used unless the setting \fIwindow_system\fR
+is \fIX11\fR. With Wayland the keyboard cannot be grabbed and the window cannot be kept above the
+others, and the window has a title bar only if the compositor draws one. The dialog is painted in
+the scale of the compositor.
+.TP
+DISPLAY
+The X server to show the dialog with. It is used when there is no Wayland compositor, when the
+compositor cannot be connected to and when the setting \fIwindow_system\fR is \fIX11\fR.
 .SH "SEE ALSO"
 The repository/homepage is at https://github.com/user827/xaskpass.
 .SH "BUGS"

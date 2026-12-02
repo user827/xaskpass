@@ -2,7 +2,7 @@
 [![AUR version](https://img.shields.io/aur/version/xaskpass)](https://aur.archlinux.org/packages/xaskpass/)
 [![Crate](https://img.shields.io/crates/v/xaskpass.svg)](https://crates.io/crates/xaskpass)
 
-Xaskpass is a lightweight passphrase dialog for X11 with extensive configuration
+Xaskpass is a lightweight passphrase dialog for X11 and Wayland with extensive configuration
 options that is implemented without relying on heavy GUI libraries. It aims to
 be a successor to the similar but now old [x11-ssh-askpass] by preserving
 its fast startup time while modernizing some features such as fonts. It also tries
@@ -46,6 +46,13 @@ For example in Arch Linux you can run:
 pacman -S libxkbcommon libxkbcommon-x11 libxcb pango cairo clang
 ```
 
+The dialog is built for both X11 and Wayland. Wayland needs no library of its
+own. To build for only one of them, name it as the only feature. Without `x11`
+libxcb and libxkbcommon-x11 are not needed:
+```sh
+cargo build --release --locked --no-default-features --features wayland
+```
+
 ## Setup
 To make `ssh` or `sudo` use `xaskpass` set
 `SSH_ASKPASS=/path/to/xaskpass` or `SUDO_ASKPASS` (and use `sudo -A`) respectively.
@@ -54,6 +61,25 @@ The hint `ssh` gives in `SSH_ASKPASS_PROMPT` is followed: with `confirm` the
 dialog only asks yes or no, for example when a key added with `ssh-add -c` is
 used, and with `none` it only shows a notification, for example when a security
 key waits to be touched.
+
+## X11 and Wayland
+
+The dialog is shown with a Wayland compositor when the environment tells about
+one in `WAYLAND_DISPLAY`, and with an X server otherwise. The setting
+`window_system` chooses one of them: with `'X11'` the dialog of a Wayland
+session is shown through Xwayland.
+
+Wayland does not let a program do everything X11 does:
+
+* The keyboard cannot be grabbed and the window cannot be kept above the
+  others. The other programs do not see the keys in any case.
+* The window has a title bar only when the compositor draws one. GNOME, for
+  example, does not.
+* The cursor changes over the passphrase only with a compositor which has the
+  cursor shape protocol.
+
+The dialog is painted in the scale of the compositor, a fractional one too.
+`dialog.scale` scales it on top of that.
 
 ## Configuration
 
