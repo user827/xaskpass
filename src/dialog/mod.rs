@@ -8,14 +8,13 @@ use libc::{LC_ALL, LC_CTYPE};
 use log::{debug, info, log_enabled, trace, warn};
 use pango::prelude::FontExt as _;
 use tokio::time::{sleep, Instant, Sleep};
-use x11rb::protocol::xproto;
 use zeroize::Zeroize;
 
+use crate::backend::{Backend, Button as PointerButton};
 use crate::bail;
 use crate::config;
 use crate::config::{IndicatorType, Rgba};
 use crate::errors::Result;
-use crate::event::XContext;
 use crate::keyboard::{
     self, keysyms, xkb_compose_feed_result, xkb_compose_status, Keyboard, Keycode,
 };
@@ -217,9 +216,9 @@ pub enum Indicator {
 }
 
 impl Indicator {
-    pub fn set_hover(&mut self, hover: bool, xcontext: &XContext) -> Result<()> {
+    pub fn set_hover(&mut self, hover: bool, backend: &mut impl Backend) -> Result<()> {
         match self {
-            Self::Strings(i) => i.set_hover(hover, xcontext),
+            Self::Strings(i) => i.set_hover(hover, backend),
             Self::Circle(..) | Self::Classic(..) => Ok(()),
         }
     }
@@ -1274,7 +1273,7 @@ impl Dialog {
         }
     }
 
-    pub fn handle_motion(&mut self, x: f64, y: f64, xcontext: &XContext) -> Result<()> {
+    pub fn handle_motion(&mut self, x: f64, y: f64, backend: &mut impl Backend) -> Result<()> {
         let mut found = false;
         for b in &mut self.buttons {
             if found {
@@ -1288,17 +1287,17 @@ impl Dialog {
         }
         if let Some(indicator) = &mut self.indicator {
             let hover = !found && indicator.is_inside(x, y);
-            indicator.set_hover(hover, xcontext)?;
+            indicator.set_hover(hover, backend)?;
         }
         Ok(())
     }
 
-    pub fn handle_leave(&mut self, xcontext: &XContext) -> Result<()> {
+    pub fn handle_leave(&mut self, backend: &mut impl Backend) -> Result<()> {
         for b in &mut self.buttons {
             b.set_hover(false);
         }
         if let Some(indicator) = &mut self.indicator {
-            indicator.set_hover(false, xcontext)?;
+            indicator.set_hover(false, backend)?;
         }
         Ok(())
     }
@@ -1354,11 +1353,11 @@ impl Dialog {
 
     pub fn handle_button_press(
         &mut self,
-        button: xproto::ButtonIndex,
+        button: PointerButton,
         x: f64,
         y: f64,
         isrelease: bool,
-        xcontext: &mut XContext,
+        backend: &mut impl Backend,
     ) -> Result<Action> {
         if let Some(timeout) = self.input_timeout_duration {
             self.input_timeout
@@ -1369,11 +1368,11 @@ impl Dialog {
         }
 
         let action = match (button, isrelease) {
-            (xproto::ButtonIndex::M2, false) => {
+            (PointerButton::Middle, false) => {
                 self.mouse_middle_pressed = true;
                 Action::Nothing
             }
-            (xproto::ButtonIndex::M2, true) if self.mouse_middle_pressed => {
+            (PointerButton::Middle, true) if self.mouse_middle_pressed => {
                 self.mouse_middle_pressed = false;
                 let inside = x >= 0.0 && x < self.width && y >= 0.0 && y < self.height;
                 // Without an indicator there is nothing to paste into.
@@ -1383,7 +1382,7 @@ impl Dialog {
                     Action::Nothing
                 }
             }
-            (xproto::ButtonIndex::M1, _) => self.handle_mouse_left_button_press(x, y, isrelease),
+            (PointerButton::Left, _) => self.handle_mouse_left_button_press(x, y, isrelease),
             _ => {
                 trace!("unknown button action: {button:?}, isrelease: {isrelease}");
                 Action::Nothing
@@ -1394,10 +1393,10 @@ impl Dialog {
             Action::Ok => return Ok(Action::Ok),
             Action::Cancel => return Ok(Action::Cancel),
             Action::PastePrimary => {
-                xcontext.paste_primary()?;
+                backend.paste_primary()?;
             }
             Action::PasteClipboard => {
-                xcontext.paste_clipboard()?;
+                backend.paste_clipboard()?;
             }
             Action::PlainText => {
                 if let Some(indicator) = &mut self.indicator {
@@ -1475,7 +1474,7 @@ impl Dialog {
         buf
     }
 
-    pub fn handle_key_press(&mut self, key: Keycode, xcontext: &mut XContext) -> Result<Action> {
+    pub fn handle_key_press(&mut self, key: Keycode, backend: &mut impl Backend) -> Result<Action> {
         if let Some(timeout) = self.input_timeout_duration {
             self.input_timeout
                 .as_mut()
@@ -1484,7 +1483,7 @@ impl Dialog {
                 .reset(Instant::now().checked_add(timeout).unwrap());
         }
 
-        let keyboard = xcontext.keyboard();
+        let keyboard = backend.keyboard();
         let mut key_sym = keyboard.key_get_one_sym(key);
         if self.debug {
             debug!("key: {key:#x}, key_sym {key_sym:#x}");
@@ -1554,7 +1553,7 @@ impl Dialog {
             keysyms::XKB_KEY_h if ctrl => indicator.pass_delete(false),
             keysyms::XKB_KEY_u if ctrl => indicator.pass_clear(),
             keysyms::XKB_KEY_v if ctrl => {
-                xcontext.paste_clipboard()?;
+                backend.paste_clipboard()?;
             }
             keysyms::XKB_KEY_Left | keysyms::XKB_KEY_KP_Left => {
                 indicator.move_visually(indicator::Direction::Left, ctrl);
@@ -1563,7 +1562,7 @@ impl Dialog {
                 indicator.move_visually(indicator::Direction::Right, ctrl);
             }
             keysyms::XKB_KEY_Insert if shift => {
-                xcontext.paste_primary()?;
+                backend.paste_primary()?;
             }
             _ => {
                 matched = false;
@@ -1579,7 +1578,7 @@ impl Dialog {
             return Ok(Action::Nothing);
         }
 
-        let buf = Self::get_secure_utf8_do(xcontext.keyboard(), key, composed);
+        let buf = Self::get_secure_utf8_do(backend.keyboard(), key, composed);
         let s = unsafe { std::str::from_utf8_unchecked(buf.unsecure()) };
         // Keys without a binding above, like Tab, translate to ASCII control characters. Those
         // are not meant to be typed into the passphrase.

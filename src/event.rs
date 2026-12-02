@@ -11,6 +11,7 @@ use x11rb::protocol::Event;
 use zeroize::Zeroize;
 
 use crate::backbuffer::Backbuffer;
+use crate::backend::{Backend, Button};
 use crate::dialog::{Action, Answer, Dialog};
 use crate::errors::{Error, Result, Unsupported};
 use crate::keyboard::Keyboard;
@@ -74,10 +75,6 @@ impl<'a> Config<'a> {
 }
 
 impl<'a> XContext<'a> {
-    pub fn keyboard(&self) -> &Keyboard<'a> {
-        &self.config.keyboard
-    }
-
     pub fn conn(&self) -> &'a Connection {
         self.config.conn()
     }
@@ -235,36 +232,6 @@ impl<'a> XContext<'a> {
             State::Ready => Ok(Some(dialog.into_answer())),
             State::Cancelled => Ok(None),
         }
-    }
-
-    pub fn set_default_cursor(&self) -> Result<()> {
-        self.conn().change_window_attributes(
-            self.config.window.window(),
-            &xproto::ChangeWindowAttributesAux::new().cursor(x11rb::NONE),
-        )?;
-        Ok(())
-    }
-
-    pub fn set_input_cursor(&self) -> Result<()> {
-        trace!("set input cursor");
-        if let Some(ref cursor) = self.config.input_cursor {
-            self.conn().change_window_attributes(
-                self.config.window.window(),
-                &xproto::ChangeWindowAttributesAux::new().cursor(cursor.cursor()),
-            )?;
-            trace!("input cursor set");
-        }
-        Ok(())
-    }
-
-    pub fn paste_primary(&mut self) -> Result<()> {
-        trace!("PRIMARY selection");
-        self.convert_selection(xproto::AtomEnum::PRIMARY.into())
-    }
-
-    pub fn paste_clipboard(&mut self) -> Result<()> {
-        trace!("CLIPBOARD selection");
-        self.convert_selection(self.config.atoms.CLIPBOARD)
     }
 
     fn convert_selection(&mut self, selection: xproto::Atom) -> Result<()> {
@@ -483,7 +450,12 @@ impl<'a> XContext<'a> {
                     .cr
                     .device_to_user(f64::from(bp.event_x), f64::from(bp.event_y))
                     .expect("cairo device_to_user");
-                let action = dialog.handle_button_press(bp.detail.into(), x, y, isrelease, self)?;
+                let button = match xproto::ButtonIndex::from(bp.detail) {
+                    xproto::ButtonIndex::M1 => Button::Left,
+                    xproto::ButtonIndex::M2 => Button::Middle,
+                    _ => Button::Other,
+                };
+                let action = dialog.handle_button_press(button, x, y, isrelease, self)?;
                 match action {
                     Action::Ok => return Ok(State::Ready),
                     Action::Cancel => return Ok(State::Cancelled),
@@ -612,6 +584,42 @@ impl<'a> XContext<'a> {
             }
         }
         Ok(State::Continue)
+    }
+}
+
+impl Backend for XContext<'_> {
+    fn keyboard(&self) -> &Keyboard<'_> {
+        &self.config.keyboard
+    }
+
+    fn set_default_cursor(&mut self) -> Result<()> {
+        self.conn().change_window_attributes(
+            self.config.window.window(),
+            &xproto::ChangeWindowAttributesAux::new().cursor(x11rb::NONE),
+        )?;
+        Ok(())
+    }
+
+    fn set_input_cursor(&mut self) -> Result<()> {
+        trace!("set input cursor");
+        if let Some(ref cursor) = self.config.input_cursor {
+            self.conn().change_window_attributes(
+                self.config.window.window(),
+                &xproto::ChangeWindowAttributesAux::new().cursor(cursor.cursor()),
+            )?;
+            trace!("input cursor set");
+        }
+        Ok(())
+    }
+
+    fn paste_primary(&mut self) -> Result<()> {
+        trace!("PRIMARY selection");
+        self.convert_selection(xproto::AtomEnum::PRIMARY.into())
+    }
+
+    fn paste_clipboard(&mut self) -> Result<()> {
+        trace!("CLIPBOARD selection");
+        self.convert_selection(self.config.atoms.CLIPBOARD)
     }
 }
 

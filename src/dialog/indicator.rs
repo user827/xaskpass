@@ -9,6 +9,7 @@ use rand::seq::SliceRandom as _;
 use tokio::time::{sleep, Instant, Sleep};
 
 use super::Pattern;
+use crate::backend::Backend;
 use crate::bail;
 use crate::config;
 use crate::errors::Result;
@@ -903,12 +904,12 @@ impl Strings {
             && y < self.y + self.height - self.border_width
     }
 
-    pub fn set_hover(&mut self, hover: bool, xcontext: &crate::event::XContext) -> Result<()> {
+    pub fn set_hover(&mut self, hover: bool, backend: &mut impl Backend) -> Result<()> {
         if self.content.use_cursor() || self.show_plain {
             if hover && !self.hover {
-                xcontext.set_input_cursor()?;
+                backend.set_input_cursor()?;
             } else if !hover && self.hover {
-                xcontext.set_default_cursor()?;
+                backend.set_default_cursor()?;
             }
             self.hover = hover;
         }

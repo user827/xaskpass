@@ -26,6 +26,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 mod backbuffer;
+mod backend;
 mod charset;
 mod config;
 mod dialog;
