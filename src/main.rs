@@ -20,7 +20,11 @@ mod dialog;
 mod errors;
 mod keyboard;
 mod secret;
+#[cfg(feature = "x11")]
 mod x11;
+
+#[cfg(not(feature = "x11"))]
+compile_error!("there is nothing to show the dialog with: enable the feature x11");
 
 use dialog::{Answer, Prompt};
 use errors::{Context as _, Result};

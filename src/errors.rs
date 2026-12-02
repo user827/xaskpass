@@ -23,9 +23,13 @@ pub struct Unsupported(pub String);
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
+    #[cfg(feature = "x11")]
     X11(x11rb::x11_utils::X11Error),
+    #[cfg(feature = "x11")]
     Connection(#[from] x11rb::errors::ConnectionError),
+    #[cfg(feature = "x11")]
     ReplyOrId(#[from] x11rb::errors::ReplyOrIdError),
+    #[cfg(feature = "x11")]
     Reply(#[from] x11rb::errors::ReplyError),
     Unsupported(#[from] Unsupported),
     #[error(transparent)]
@@ -36,13 +40,18 @@ impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Generic(err) => write!(f, "{err:#}"),
+            #[cfg(feature = "x11")]
             Self::Connection(err) => write!(f, "X11 connection: {err} ({err:?})"),
+            #[cfg(feature = "x11")]
             Self::Reply(x11rb::errors::ReplyError::ConnectionError(err))
             | Self::ReplyOrId(x11rb::errors::ReplyOrIdError::ConnectionError(err)) => {
                 write!(f, "X11 connection: {err} ({err:?})")
             }
+            #[cfg(feature = "x11")]
             Self::Reply(err) => write!(f, "{err}"),
+            #[cfg(feature = "x11")]
             Self::ReplyOrId(err) => write!(f, "{err}"),
+            #[cfg(feature = "x11")]
             Self::X11(err) => write!(f, "{err:?}"),
             Self::Unsupported(err) => write!(f, "{err}"),
         }

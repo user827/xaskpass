@@ -82,9 +82,17 @@ fn main() {
     man = man.replace("{VERSION}", &full_version);
     std::fs::write(out_path.join("xaskpass.man"), man).unwrap();
 
+    // The features cargo builds with are told in the environment.
+    let x11 = std::env::var_os("CARGO_FEATURE_X11").is_some();
+    let xkbcommon_libs: &[(&str, &str)] = if x11 {
+        &[("xkbcommon", "0.10"), ("xkbcommon-x11", "0.10")]
+    } else {
+        &[("xkbcommon", "0.10")]
+    };
+
     let deps = [
         (
-            &[("xkbcommon", "0.10"), ("xkbcommon-x11", "0.10")] as &[(&str, &str)],
+            xkbcommon_libs,
             &[
                 ("src/keyboard/ffi.h", "xkbcommon.rs", "xkb_.*|XKB_.*"),
                 ("src/keyboard/ffi_names.h", "xkbcommon-names.rs", ".*"),
@@ -141,6 +149,10 @@ fn main() {
                 .allowlist_type(whitelist)
                 .allowlist_var(whitelist)
                 .default_enum_style(bindgen::EnumVariation::ModuleConsts);
+            if x11 {
+                // The header includes the X11 part of xkbcommon only with this.
+                bindgen = bindgen.clang_arg("-DXASKPASS_X11");
+            }
             for inc in &include_paths {
                 bindgen = bindgen
                     .clang_arg("-I")

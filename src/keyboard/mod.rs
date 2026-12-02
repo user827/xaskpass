@@ -8,6 +8,7 @@ use crate::bail;
 mod ffi;
 pub mod ffi_keysyms;
 pub mod ffi_names;
+#[cfg(feature = "x11")]
 pub mod x11;
 
 pub use ffi::xkb_compose_feed_result;
