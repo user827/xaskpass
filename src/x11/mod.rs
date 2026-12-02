@@ -318,9 +318,12 @@ pub async fn run(
     conn.flush()?;
     debug!("loading x11 resources");
     let resource_db = Database::new_from_default(&resources.reply()?, gethostname::gethostname());
-    if let Some(scale) = dpi_scale(&resource_db) {
+    if config.dialog.scale.is_some() {
+        // A scale which is set is the whole scale. One which was set before the dialog
+        // followed Xft.dpi was set for the same monitor, and the two would be too much.
+        debug!("the scale of the configuration is used instead of Xft.dpi");
+    } else if let Some(scale) = dpi_scale(&resource_db) {
         debug!("scale {scale} from Xft.dpi");
-        // The scale of the configuration comes on top of this.
         backbuffer.cr.scale(scale, scale);
     }
     let mut dialog = dialog::Dialog::new(

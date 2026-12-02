@@ -91,7 +91,8 @@ Wayland does not let a program do everything X11 does:
 With Wayland the dialog is painted in the scale of the compositor, a fractional
 one too. With X11 it is scaled by the X resource `Xft.dpi`, which the other
 programs follow too: 96 is no scale and 144 makes everything one and a half
-times as large. `dialog.scale` scales the dialog on top of these.
+times as large. `dialog.scale` is used instead of `Xft.dpi` when it is set, and
+with Wayland it scales the dialog on top of the scale of the compositor.
 
 ## Configuration
 

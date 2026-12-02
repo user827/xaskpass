@@ -85,7 +85,7 @@ DISPLAY
 The X server to show the dialog with. It is used when there is no Wayland compositor, when the
 compositor cannot be connected to and when the setting \fIwindow_system\fR is \fIX11\fR. The dialog
 is scaled by the X resource \fIXft.dpi\fR: 96 is no scale and 144 makes everything one and a half
-times as large.
+times as large. The setting \fIdialog.scale\fR is used instead of it when it is set.
 .SH "SEE ALSO"
 The repository/homepage is at https://github.com/user827/xaskpass.
 .SH "BUGS"
