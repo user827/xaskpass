@@ -704,13 +704,13 @@ impl Context {
                 };
                 let key = key + KEYCODE_OFFSET;
                 if pressed {
-                    self.repeat = self
-                        .repeat_interval
-                        .filter(|_| keyboard.key_repeats(key))
-                        .map(|_| Repeat {
+                    // A key which does not repeat, like Shift, leaves the held one repeating.
+                    if self.repeat_interval.is_some() && keyboard.key_repeats(key) {
+                        self.repeat = Some(Repeat {
                             key,
                             at: Instant::now() + self.repeat_delay,
                         });
+                    }
                     return self.key_pressed(dialog, key);
                 }
                 // The released keys tell the keys of the passphrase like the pressed ones do, so
