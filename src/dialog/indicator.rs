@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use log::{debug, log_enabled, trace, warn};
 use pango::glib::translate::ToGlibPtr as _;
+use pango::prelude::FontExt as _;
 use rand::seq::SliceRandom as _;
 use tokio::time::{sleep, Instant, Sleep};
 
@@ -1616,8 +1617,24 @@ struct Asterisk {
 }
 
 impl Asterisk {
+    /// What is shown when the configuration leaves it to us, the best one first.
+    const CHARACTERS: [char; 3] = ['●', '•', '*'];
+
     pub fn new(config: config::Asterisk, layout: &pango::Layout) -> Self {
-        let characters: String = config.asterisk;
+        let characters = config.asterisk.unwrap_or_else(|| {
+            // Only the font of the dialog is looked at. Pango would find the character in
+            // some other font, but looking for one takes a tenth of the time the dialog
+            // takes to start.
+            let context = layout.context();
+            let font = context
+                .font_description()
+                .and_then(|description| context.load_font(&description));
+            let character = Self::CHARACTERS
+                .into_iter()
+                .find(|character| font.as_ref().is_some_and(|font| font.has_char(*character)));
+            debug!("asterisk: {character:?}");
+            character.unwrap_or('*').into()
+        });
         layout.set_text(&characters);
         let (asterisk_width, _) = layout.pixel_size();
         layout.set_alignment(config.alignment.into());

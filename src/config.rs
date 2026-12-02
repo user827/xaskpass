@@ -679,7 +679,7 @@ impl Layout {
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            layout: crate::dialog::layout::Layout::Center,
+            layout: crate::dialog::layout::Layout::Form,
             horizontal_spacing: None,
             vertical_spacing: None,
             text_width: None,
@@ -973,7 +973,7 @@ where
     D: Deserializer<'de>,
 {
     // The same as in the default of `Indicator`.
-    tagged_or_default(deserializer, "type", "Circle")
+    tagged_or_default(deserializer, "type", "Strings")
 }
 
 impl Default for Indicator {
@@ -985,8 +985,8 @@ impl Default for Indicator {
 impl Indicator {
     fn themed(theme: Theme) -> Self {
         Self {
-            indicator_type: IndicatorType::Circle {
-                circle: IndicatorCircle::themed(theme),
+            indicator_type: IndicatorType::Strings {
+                strings: IndicatorStrings::themed(theme),
             },
             common: IndicatorCommon::themed(theme),
         }
@@ -1055,7 +1055,9 @@ impl IndicatorCommon {
 #[serde(default)]
 pub struct Asterisk {
     pub alignment: PangoAlignment,
-    pub asterisk: String,
+    #[serde(serialize_with = "option_explicit_serialize")]
+    #[serde(deserialize_with = "option_explicit_none")]
+    pub asterisk: Option<String>,
     pub min_count: u16,
     pub max_count: u16,
 }
@@ -1063,8 +1065,8 @@ pub struct Asterisk {
 impl Default for Asterisk {
     fn default() -> Self {
         Self {
-            alignment: PangoAlignment::Center,
-            asterisk: "*".into(),
+            alignment: PangoAlignment::Left,
+            asterisk: None,
             min_count: 10,
             max_count: 20,
         }
@@ -1333,13 +1335,13 @@ mod tests {
                 config.dialog.indicator.indicator_type,
                 Indicator::default().indicator_type
             ),
-            (IndicatorType::Circle { .. }, IndicatorType::Circle { .. })
+            (IndicatorType::Strings { .. }, IndicatorType::Strings { .. })
         ));
 
         let config = parse("[dialog.indicator.classic]\nmax_count = 5");
         assert!(matches!(
             config.dialog.indicator.indicator_type,
-            IndicatorType::Circle { .. }
+            IndicatorType::Strings { .. }
         ));
     }
 

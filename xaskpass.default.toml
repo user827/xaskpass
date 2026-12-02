@@ -64,10 +64,11 @@ indicator_label = 'Secret:'
 scale = 'none'
 
 [dialog.layout_opts]
-# One of Center, Form, TopRight, BottomLeft, MiddleCompact. Form has the
-# indicator and the buttons as wide as the dialog, and it is the one which
-# looks right with a Strings indicator.
-layout = 'Center'
+# One of Form, Center, TopRight, BottomLeft, MiddleCompact. Form has the
+# indicator and the buttons as wide as the dialog, which is how a Strings
+# indicator looks like the text field it is. The others are for the Classic
+# and the Circle indicator, which have a size of their own.
+layout = 'Form'
 # Sizes are in pixels. Fractional numbers can be used instead of integers but these
 # might result in blurry lines. 'none' to calculate from font height.
 horizontal_spacing = 'none'
@@ -143,8 +144,10 @@ background_stop = 'none'
 indicator_color_stop = 'none'
 # the classic indicator has no cursor to blink
 blink = true
-# One of 'Classic', 'Circle' or 'Strings'
-type = 'Circle'
+# One of 'Strings', 'Circle' or 'Classic'. Strings is a text field, where the
+# passphrase can also be shown and edited. The other two only show that
+# something is typed, without telling how much.
+type = 'Strings'
 
 
 [dialog.indicator.classic]
@@ -205,9 +208,13 @@ strings = [
 ]
 
 [dialog.indicator.strings.asterisk]
-asterisk = "*"
+# What is shown for a character of the passphrase. With 'none' it is the first
+# of '●', '•' and '*' which the font of the dialog has. A character which is
+# set here is looked for in the other fonts too, which takes a moment when the
+# dialog starts.
+asterisk = 'none'
 # one of 'Left', 'Center' or 'Right'
-alignment = 'Center'
+alignment = 'Left'
 # How many asterisks wide the indicator is. With the Form layout it is as wide
 # as the dialog, but not narrower than min_count.
 min_count = 10
