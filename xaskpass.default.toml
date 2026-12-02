@@ -3,12 +3,16 @@
 
 # Use 'none' to use the processes' parent pid
 title = 'none'
-# Try to grab keyboard but back off with a warning if it cannot be done.
+# Try to grab keyboard but back off with a warning if it cannot be done. Only
+# with X11: with Wayland the other programs do not see the keys anyway.
 grab_keyboard = false
 show_hostname = true
 resizable = false
-# setting this to other than 32 uses the root depth
+# setting this to other than 32 uses the root depth. Only with X11.
 depth = 32
+# What the dialog is shown with: 'X11', 'Wayland' or 'Auto', which is Wayland
+# when the environment tells about a compositor and X11 otherwise.
+window_system = 'Auto'
 
 [dialog]
 # set to 'none' to use pango default font and size. Use mono to keep ssh

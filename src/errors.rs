@@ -31,6 +31,10 @@ pub enum Error {
     ReplyOrId(#[from] x11rb::errors::ReplyOrIdError),
     #[cfg(feature = "x11")]
     Reply(#[from] x11rb::errors::ReplyError),
+    #[cfg(feature = "wayland")]
+    Wayland(#[from] wayland_client::backend::WaylandError),
+    #[cfg(feature = "wayland")]
+    WaylandDispatch(#[from] wayland_client::DispatchError),
     Unsupported(#[from] Unsupported),
     #[error(transparent)]
     Generic(#[from] anyhow::Error),
@@ -53,6 +57,10 @@ impl Display for Error {
             Self::ReplyOrId(err) => write!(f, "{err}"),
             #[cfg(feature = "x11")]
             Self::X11(err) => write!(f, "{err:?}"),
+            #[cfg(feature = "wayland")]
+            Self::Wayland(err) => write!(f, "Wayland connection: {err}"),
+            #[cfg(feature = "wayland")]
+            Self::WaylandDispatch(err) => write!(f, "Wayland connection: {err}"),
             Self::Unsupported(err) => write!(f, "{err}"),
         }
     }

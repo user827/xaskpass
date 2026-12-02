@@ -57,7 +57,7 @@ impl<'a> Keyboard<'a> {
             &xkb_x11::SelectEventsAux::new(),
         )?;
 
-        let core = super::Keyboard::new(|context| Self::create_xkb_state(conn, context));
+        let core = super::Keyboard::new(|context| Ok(Self::create_xkb_state(conn, context)))?;
 
         let me = Self {
             core,

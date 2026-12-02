@@ -1,0 +1,795 @@
+//! Showing the dialog with a Wayland compositor.
+
+use std::collections::VecDeque;
+use std::os::fd::{AsFd as _, AsRawFd as _, OwnedFd};
+use std::time::Duration;
+
+use log::{debug, trace, warn};
+use tokio::io::unix::AsyncFd;
+use tokio::io::Interest;
+use tokio::time::Instant;
+use wayland_client::backend::WaylandError;
+use wayland_client::globals::{registry_queue_init, BindError, GlobalList, GlobalListContents};
+use wayland_client::protocol::wl_buffer::{self, WlBuffer};
+use wayland_client::protocol::wl_callback::{self, WlCallback};
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
+use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::{self, WlSeat};
+use wayland_client::protocol::wl_shm::WlShm;
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
+use wayland_protocols::xdg::decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1;
+use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::{
+    self, ZxdgToplevelDecorationV1,
+};
+use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
+use wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
+use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+
+mod buffer;
+
+use crate::backend::Backend;
+use crate::dialog::{self, Action, Answer, Dialog, Prompt};
+use crate::errors::{Context as _, Result, Unsupported};
+use crate::keyboard::{Keyboard, Keycode};
+use crate::{bail, charset, config, Opts};
+use buffer::Backbuffer;
+
+/// How a held key types again when the compositor does not tell it: after this many
+/// milliseconds, this many times in a second.
+const REPEAT_DELAY: i32 = 600;
+const REPEAT_RATE: i32 = 25;
+
+/// The keys of the compositor are numbered from this on in a keymap.
+const KEYCODE_OFFSET: u32 = 8;
+
+/// What the compositor told and what the dialog has to do something about.
+enum Event {
+    /// The window got a size. One which is not positive is ours to choose.
+    Configure {
+        serial: u32,
+        width: i32,
+        height: i32,
+    },
+    Close,
+    FrameDone(WlCallback),
+    BufferReleased(WlBuffer),
+    Keymap {
+        fd: OwnedFd,
+        size: u32,
+    },
+    NoKeymap,
+    /// The keys come to the window from now on.
+    KeyboardEnter,
+    KeyboardLeave,
+    Key {
+        key: u32,
+        pressed: bool,
+    },
+    Modifiers {
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        group: u32,
+    },
+    RepeatInfo {
+        rate: i32,
+        delay: i32,
+    },
+}
+
+/// A monitor.
+struct Output {
+    proxy: WlOutput,
+    /// The size of its mode in pixels.
+    width: i32,
+    height: i32,
+    /// It is turned on its side, so the picture is as wide as the mode is high.
+    rotated: bool,
+}
+
+/// Where the events of the compositor go when they are read. The ones the dialog has to do
+/// something about wait in the queue, and the rest is kept up to date here.
+#[derive(Default)]
+struct Events {
+    queue: VecDeque<Event>,
+    /// The size the compositor last gave for the window. It holds from the next configure of
+    /// the surface on.
+    toplevel_size: (i32, i32),
+    outputs: Vec<Output>,
+    keyboard: Option<WlKeyboard>,
+}
+
+impl Events {
+    fn push(&mut self, event: Event) {
+        self.queue.push_back(event);
+    }
+
+    /// The width of the narrowest monitor in pixels, as the dialog can show up on any of them.
+    fn monitor_width(&self) -> u16 {
+        let width = self
+            .outputs
+            .iter()
+            .map(|output| {
+                if output.rotated {
+                    output.height
+                } else {
+                    output.width
+                }
+            })
+            .filter(|width| *width > 0)
+            .min();
+        debug!("monitor width: {width:?}");
+        width.map_or(dialog::MAX_SIZE, |width| {
+            u16::try_from(width).unwrap_or(dialog::MAX_SIZE)
+        })
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for Events {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // What comes and goes while the dialog is shown is not taken into use.
+    }
+}
+
+delegate_noop!(Events: WlCompositor);
+delegate_noop!(Events: WlShmPool);
+delegate_noop!(Events: ZxdgDecorationManagerV1);
+// The formats of the pixels: the one we use is always there.
+delegate_noop!(Events: ignore WlShm);
+// The monitors the window is on.
+delegate_noop!(Events: ignore WlSurface);
+
+impl Dispatch<WlBuffer, ()> for Events {
+    fn event(
+        events: &mut Self,
+        buffer: &WlBuffer,
+        event: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            events.push(Event::BufferReleased(buffer.clone()));
+        }
+    }
+}
+
+impl Dispatch<WlCallback, ()> for Events {
+    fn event(
+        events: &mut Self,
+        callback: &WlCallback,
+        event: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            events.push(Event::FrameDone(callback.clone()));
+        }
+    }
+}
+
+impl Dispatch<XdgWmBase, ()> for Events {
+    fn event(
+        _: &mut Self,
+        wm_base: &XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // The compositor asks if we are alive.
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            trace!("ping");
+            wm_base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<XdgSurface, ()> for Events {
+    fn event(
+        events: &mut Self,
+        _: &XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            let (width, height) = events.toplevel_size;
+            events.push(Event::Configure {
+                serial,
+                width,
+                height,
+            });
+        }
+    }
+}
+
+impl Dispatch<XdgToplevel, ()> for Events {
+    fn event(
+        events: &mut Self,
+        _: &XdgToplevel,
+        event: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                events.toplevel_size = (width, height);
+            }
+            xdg_toplevel::Event::Close => events.push(Event::Close),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZxdgToplevelDecorationV1, ()> for Events {
+    fn event(
+        _: &mut Self,
+        _: &ZxdgToplevelDecorationV1,
+        event: zxdg_toplevel_decoration_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
+            debug!("decoration mode: {mode:?}");
+        }
+    }
+}
+
+impl Dispatch<WlOutput, ()> for Events {
+    fn event(
+        events: &mut Self,
+        output: &WlOutput,
+        event: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(output) = events.outputs.iter_mut().find(|o| o.proxy == *output) else {
+            return;
+        };
+        match event {
+            wl_output::Event::Geometry { transform, .. } => {
+                output.rotated = matches!(
+                    transform,
+                    WEnum::Value(
+                        wl_output::Transform::_90
+                            | wl_output::Transform::_270
+                            | wl_output::Transform::Flipped90
+                            | wl_output::Transform::Flipped270
+                    )
+                );
+            }
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                ..
+            } if flags.contains(wl_output::Mode::Current) => {
+                output.width = width;
+                output.height = height;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlSeat, ()> for Events {
+    fn event(
+        events: &mut Self,
+        seat: &WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capabilities),
+        } = event
+        else {
+            return;
+        };
+        debug!("seat capabilities: {capabilities:?}");
+        if capabilities.contains(wl_seat::Capability::Keyboard) {
+            if events.keyboard.is_none() {
+                events.keyboard = Some(seat.get_keyboard(qh, ()));
+            }
+        } else if let Some(keyboard) = events.keyboard.take() {
+            if keyboard.version() >= 3 {
+                keyboard.release();
+            }
+            events.push(Event::NoKeymap);
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for Events {
+    fn event(
+        events: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Keymap { format, fd, size } => {
+                if format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
+                    events.push(Event::Keymap { fd, size });
+                } else {
+                    warn!("unknown keymap format {format:?}");
+                    events.push(Event::NoKeymap);
+                }
+            }
+            wl_keyboard::Event::Enter { .. } => events.push(Event::KeyboardEnter),
+            wl_keyboard::Event::Leave { .. } => events.push(Event::KeyboardLeave),
+            wl_keyboard::Event::Key { key, state, .. } => {
+                let pressed = match state {
+                    WEnum::Value(wl_keyboard::KeyState::Pressed) => true,
+                    WEnum::Value(wl_keyboard::KeyState::Released) => false,
+                    // A key repeated by the compositor: we asked for a version without it.
+                    _ => return,
+                };
+                events.push(Event::Key { key, pressed });
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => events.push(Event::Modifiers {
+                depressed: mods_depressed,
+                latched: mods_latched,
+                locked: mods_locked,
+                group,
+            }),
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                events.push(Event::RepeatInfo { rate, delay });
+            }
+            _ => {}
+        }
+    }
+}
+
+enum State {
+    Continue,
+    Ready,
+    Cancelled,
+}
+
+/// A held key which types again.
+struct Repeat {
+    key: Keycode,
+    /// When it types the next time.
+    at: Instant,
+}
+
+struct Context {
+    conn: Connection,
+    qh: QueueHandle<Events>,
+    surface: WlSurface,
+    xdg_surface: XdgSurface,
+    shm: WlShm,
+    backbuffer: Backbuffer,
+    /// The size the dialog has by itself, in pixels.
+    size: (u16, u16),
+    /// There is none before the compositor has given the keymap.
+    keyboard: Option<Keyboard>,
+    repeat: Option<Repeat>,
+    /// How long a key is held before it types again.
+    repeat_delay: Duration,
+    /// The time between the times a held key types. None if it types only once.
+    repeat_interval: Option<Duration>,
+    startup_time: Instant,
+    first_configure_received: bool,
+}
+
+impl Context {
+    fn set_repeat_info(&mut self, rate: i32, delay: i32) {
+        debug!("key repeat: {rate} in a second after {delay}ms");
+        self.repeat_delay = Duration::from_millis(u64::try_from(delay).unwrap_or(0));
+        self.repeat_interval = u32::try_from(rate)
+            .ok()
+            .filter(|rate| *rate > 0)
+            .map(|rate| Duration::from_secs(1) / rate);
+        if self.repeat_interval.is_none() {
+            self.repeat = None;
+        }
+    }
+
+    /// Takes the keymap the compositor gave into use.
+    fn set_keymap(&mut self, dialog: &Dialog, fd: &OwnedFd, size: u32) -> Result<()> {
+        debug!("keymap of {size} bytes");
+        let len = size as usize;
+        if len == 0 {
+            bail!("the keymap of the compositor is empty");
+        }
+        // The compositor wants the keymap to be mapped privately.
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                fd.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error()).context("mapping the keymap")?;
+        }
+        // SAFETY: the mapping is `len` bytes and it is there until it is unmapped below.
+        let text = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
+        let keyboard = match self.keyboard.take() {
+            Some(mut keyboard) => keyboard.set_keymap(text).map(|()| keyboard),
+            None => Keyboard::from_keymap(text),
+        };
+        unsafe { libc::munmap(ptr, len) };
+        let keyboard = keyboard.context("the keymap of the compositor")?;
+        dialog.set_keyboard(&keyboard);
+        self.keyboard = Some(keyboard);
+        // The key which is held can be another one now.
+        self.repeat = None;
+        Ok(())
+    }
+
+    fn key_pressed(&mut self, dialog: &mut Dialog, key: Keycode) -> Result<State> {
+        let action = dialog.handle_key_press(key, self)?;
+        trace!("action {action:?}");
+        Ok(match action {
+            Action::Ok => State::Ready,
+            Action::Cancel => State::Cancelled,
+            Action::Nothing => State::Continue,
+            _ => unreachable!(),
+        })
+    }
+
+    fn handle_event(&mut self, dialog: &mut Dialog, event: Event) -> Result<State> {
+        match event {
+            Event::Configure {
+                serial,
+                width,
+                height,
+            } => {
+                trace!("configure w: {width}, h: {height}");
+                if !self.first_configure_received {
+                    debug!(
+                        "time until first configure {}ms",
+                        self.startup_time.elapsed().as_millis()
+                    );
+                    self.first_configure_received = true;
+                }
+                self.xdg_surface.ack_configure(serial);
+                // A window larger than what can be drawn to is only drawn in part.
+                let limit = |size: i32| {
+                    u16::try_from(size).map_or(dialog::MAX_SIZE, |size| size.min(dialog::MAX_SIZE))
+                };
+                let (width, height) = if width > 0 && height > 0 {
+                    (limit(width), limit(height))
+                } else {
+                    self.size
+                };
+                self.backbuffer.configure(width, height);
+            }
+            Event::Close => {
+                debug!("close requested");
+                return Ok(State::Cancelled);
+            }
+            Event::FrameDone(callback) => self.backbuffer.on_frame_done(&callback),
+            Event::BufferReleased(buffer) => self.backbuffer.on_release(&buffer),
+            Event::Keymap { fd, size } => self.set_keymap(dialog, &fd, size)?,
+            Event::NoKeymap => {
+                debug!("no keyboard");
+                self.keyboard = None;
+                self.repeat = None;
+            }
+            Event::KeyboardEnter => dialog.set_focused(true),
+            Event::KeyboardLeave => {
+                // The release of a held key goes to another window.
+                self.repeat = None;
+                dialog.set_focused(false);
+            }
+            Event::Key { key, pressed } => {
+                let Some(keyboard) = &self.keyboard else {
+                    return Ok(State::Continue);
+                };
+                let key = key + KEYCODE_OFFSET;
+                if pressed {
+                    self.repeat = self
+                        .repeat_interval
+                        .filter(|_| keyboard.key_repeats(key))
+                        .map(|_| Repeat {
+                            key,
+                            at: Instant::now() + self.repeat_delay,
+                        });
+                    return self.key_pressed(dialog, key);
+                }
+                // The released keys tell the keys of the passphrase like the pressed ones do, so
+                // they are not logged.
+                if self.repeat.as_ref().is_some_and(|repeat| repeat.key == key) {
+                    self.repeat = None;
+                }
+            }
+            Event::Modifiers {
+                depressed,
+                latched,
+                locked,
+                group,
+            } => {
+                if let Some(keyboard) = &mut self.keyboard {
+                    keyboard.update_mask(depressed, latched, locked, 0, 0, group);
+                }
+            }
+            Event::RepeatInfo { rate, delay } => self.set_repeat_info(rate, delay),
+        }
+        Ok(State::Continue)
+    }
+
+    /// Sends what we have asked of the compositor.
+    fn flush(&self) -> Result<()> {
+        match self.conn.flush() {
+            // The rest goes with the next flush.
+            Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                debug!("the compositor does not take more requests now");
+                Ok(())
+            }
+            ret => Ok(ret?),
+        }
+    }
+
+    /// Runs the dialog until the user answers it. `None` tells it was cancelled.
+    async fn run_events(
+        &mut self,
+        mut queue: EventQueue<Events>,
+        mut events: Events,
+        mut dialog: Dialog,
+    ) -> Result<Option<Answer>> {
+        dialog.init_events();
+        // SAFETY: the connection owns the descriptor and keeps it open and unchanged for as long
+        // as it lives, and it outlives `fd`.
+        let fd = unsafe {
+            AsyncFd::register_with_interest(self.conn.as_fd().as_raw_fd(), Interest::READABLE)
+        }
+        .map_err(std::io::Error::from)
+        .context("asyncfd failed")?;
+        let mut state = State::Continue;
+        while matches!(state, State::Continue) {
+            queue.dispatch_pending(&mut events)?;
+            while let Some(event) = events.queue.pop_front() {
+                state = self.handle_event(&mut dialog, event)?;
+                if !matches!(state, State::Continue) {
+                    break;
+                }
+            }
+            if !matches!(state, State::Continue) {
+                break;
+            }
+            self.backbuffer
+                .commit(&mut dialog, &self.surface, &self.shm, &self.qh)?;
+            self.flush()?;
+
+            // Nothing else reads the connection, so this only tells that we are about to.
+            let Some(guard) = queue.prepare_read() else {
+                continue;
+            };
+            let repeat_at = self.repeat.as_ref().map(|repeat| repeat.at);
+            tokio::select! {
+                action = dialog.handle_events() => {
+                    if matches!(action, Action::Cancel) {
+                        state = State::Cancelled;
+                    }
+                }
+                ready = fd.readable() => {
+                    let mut ready = ready.context("wayland fd poll")?;
+                    match guard.read() {
+                        Ok(_) => {}
+                        Err(WaylandError::Io(err))
+                            if err.kind() == std::io::ErrorKind::WouldBlock =>
+                        {
+                            ready.clear_ready();
+                        }
+                        Err(err) => return Err(err.into()),
+                    }
+                }
+                () = tokio::time::sleep_until(repeat_at.unwrap_or_else(Instant::now)),
+                    if repeat_at.is_some() =>
+                {
+                    if let (Some(repeat), Some(interval)) =
+                        (&mut self.repeat, self.repeat_interval)
+                    {
+                        let key = repeat.key;
+                        // Counted from now and not from when the key was to type: after a pause
+                        // the key does not type all at once what it missed.
+                        repeat.at = Instant::now() + interval;
+                        state = self.key_pressed(&mut dialog, key)?;
+                    }
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+        match state {
+            State::Continue => unreachable!(),
+            State::Ready => Ok(Some(dialog.into_answer())),
+            State::Cancelled => Ok(None),
+        }
+    }
+}
+
+impl Backend for Context {
+    fn keyboard(&self) -> &Keyboard {
+        self.keyboard
+            .as_ref()
+            .expect("a key is handled only with a keymap")
+    }
+
+    fn set_default_cursor(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    fn set_input_cursor(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    fn paste_primary(&mut self) -> Result<()> {
+        debug!("the primary selection cannot be pasted");
+        Ok(())
+    }
+
+    fn paste_clipboard(&mut self) -> Result<()> {
+        debug!("the clipboard cannot be pasted");
+        Ok(())
+    }
+}
+
+/// Connects to the compositor the environment tells about.
+pub fn connect() -> Result<Connection> {
+    Ok(Connection::connect_to_env().context("Wayland connect")?)
+}
+
+/// Takes into use something the compositor has to have.
+fn bind<I>(
+    globals: &GlobalList,
+    qh: &QueueHandle<Events>,
+    versions: std::ops::RangeInclusive<u32>,
+) -> Result<I>
+where
+    I: Proxy + 'static,
+    Events: Dispatch<I, ()>,
+{
+    globals.bind(qh, versions, ()).map_err(|err| {
+        let name = I::interface().name;
+        match err {
+            BindError::NotPresent => Unsupported(format!("the compositor has no {name}")),
+            BindError::UnsupportedVersion => {
+                Unsupported(format!("the {name} of the compositor is too old"))
+            }
+        }
+        .into()
+    })
+}
+
+pub async fn run(
+    conn: Connection,
+    config: config::Config,
+    opts: Opts,
+    prompt: Prompt,
+    startup_time: Instant,
+) -> Result<Option<Answer>> {
+    debug!("connected to the compositor");
+    // The label is what the one who started the dialog wrote, in the way it writes text.
+    let label = opts.label.as_deref().map(charset::to_utf8_lossy);
+
+    let (globals, mut queue) = registry_queue_init::<Events>(&conn).context("Wayland globals")?;
+    let qh = queue.handle();
+    let mut events = Events::default();
+
+    let compositor: WlCompositor = bind(&globals, &qh, 1..=4)?;
+    let shm: WlShm = bind(&globals, &qh, 1..=1)?;
+    let wm_base: XdgWmBase = bind(&globals, &qh, 1..=1)?;
+    // A held key is told to repeat from the version 4 on.
+    let seat: Option<WlSeat> = globals.bind(&qh, 1..=5, ()).ok();
+    if seat.is_none() {
+        warn!("the compositor has no seat: there is no keyboard to type with");
+    }
+    let decoration_manager: Option<ZxdgDecorationManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+    globals.contents().with_list(|list| {
+        for global in list.iter().filter(|g| g.interface == "wl_output") {
+            // The mode has been there from the beginning.
+            let proxy = globals.registry().bind(global.name, 1, &qh, ());
+            events.outputs.push(Output {
+                proxy,
+                width: 0,
+                height: 0,
+                rotated: false,
+            });
+        }
+    });
+    // The modes of the monitors are needed when the dialog gets laid out, and what the seat
+    // has has to be asked for before the window so that the keymap comes before the first
+    // picture is asked for.
+    queue.roundtrip(&mut events)?;
+
+    let surface = compositor.create_surface(&qh, ());
+    let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surface.get_toplevel(&qh, ());
+    let hostname = crate::hostname();
+    toplevel.set_title(crate::window_title(
+        config.title,
+        config.show_hostname,
+        &hostname,
+    ));
+    toplevel.set_app_id(opts.name);
+    if let Some(decoration_manager) = &decoration_manager {
+        // We draw no title bar ourselves.
+        decoration_manager
+            .get_toplevel_decoration(&toplevel, &qh, ())
+            .set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+    } else {
+        debug!("the compositor does not decorate windows");
+    }
+    // The compositor answers this with the size of the window. It can do that while the dialog
+    // gets laid out.
+    surface.commit();
+    conn.flush()?;
+
+    if config.grab_keyboard {
+        debug!("the keyboard cannot be grabbed with Wayland: the other programs do not see the keys anyway");
+    }
+
+    let mut backbuffer = Backbuffer::new(compositor.version() >= 4)?;
+    let mut dialog = Dialog::new(
+        config.dialog,
+        &backbuffer.cr,
+        label.as_deref(),
+        prompt,
+        events.monitor_width(),
+        opts.debug,
+    )?;
+    let size = dialog.checked_window_size(&backbuffer.cr)?;
+    let (width, height) = (i32::from(size.0), i32::from(size.1));
+    // These hold from the first picture on.
+    toplevel.set_min_size(width, height);
+    if !config.resizable {
+        debug!("trying to disable resizing");
+        toplevel.set_max_size(width, height);
+    }
+
+    debug!("dialog init");
+    backbuffer.init(&mut dialog)?;
+
+    let mut context = Context {
+        conn,
+        qh,
+        surface,
+        xdg_surface,
+        shm,
+        backbuffer,
+        size,
+        keyboard: None,
+        repeat: None,
+        repeat_delay: Duration::ZERO,
+        repeat_interval: None,
+        startup_time,
+        first_configure_received: false,
+    };
+    context.set_repeat_info(REPEAT_RATE, REPEAT_DELAY);
+    debug!("init took {}ms", startup_time.elapsed().as_millis());
+
+    context.run_events(queue, events, dialog).await
+}

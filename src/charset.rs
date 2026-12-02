@@ -79,6 +79,7 @@ pub fn to_utf8_lossy(text: &OsStr) -> String {
 
 /// Text in ISO 8859-1, which is the character set of an X property of the type STRING. `None`
 /// tells that the text has characters which are not in it.
+#[cfg(feature = "x11")]
 pub fn to_latin1(text: &str) -> Option<Vec<u8>> {
     text.chars().map(|c| u8::try_from(c).ok()).collect()
 }
@@ -89,6 +90,7 @@ mod tests {
 
     const LATIN1: &CStr = c"ISO-8859-1";
 
+    #[cfg(feature = "x11")]
     #[test]
     fn latin1_of_text() {
         assert_eq!(

@@ -20,15 +20,19 @@ mod dialog;
 mod errors;
 mod keyboard;
 mod secret;
+#[cfg(feature = "wayland")]
+mod wayland;
 #[cfg(feature = "x11")]
 mod x11;
 
-#[cfg(not(feature = "x11"))]
-compile_error!("there is nothing to show the dialog with: enable the feature x11");
+#[cfg(not(any(feature = "x11", feature = "wayland")))]
+compile_error!("there is nothing to show the dialog with: enable the feature x11 or wayland");
 
 use dialog::{Answer, Prompt};
 use errors::{Context as _, Result};
 
+/// The class of the window with X.
+#[cfg(feature = "x11")]
 pub const CLASS: &str = "SshAskpass";
 pub const NAME: &str = crate_name!();
 
@@ -56,6 +60,65 @@ fn window_title(title: Option<String>, show_hostname: bool, hostname: &OsStr) ->
         title.push_str(&hostname.to_string_lossy());
     }
     title
+}
+
+/// Tells if the environment has the variable and it is not empty.
+#[cfg(feature = "wayland")]
+fn env_is_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+/// Shows the dialog with what the configuration and the environment tell to use. `None` tells
+/// the dialog was cancelled.
+#[cfg_attr(
+    not(all(feature = "x11", feature = "wayland")),
+    allow(clippy::unused_async)
+)]
+async fn run_dialog(
+    config: config::Config,
+    opts: Opts,
+    prompt: Prompt,
+    startup_time: Instant,
+) -> Result<Option<Answer>> {
+    use config::WindowSystem;
+
+    #[cfg(feature = "wayland")]
+    {
+        let wanted = match config.window_system {
+            WindowSystem::Wayland => true,
+            WindowSystem::X11 => false,
+            WindowSystem::Auto => {
+                // Without X there is nothing else to try.
+                cfg!(not(feature = "x11"))
+                    || env_is_set("WAYLAND_DISPLAY")
+                    || env_is_set("WAYLAND_SOCKET")
+            }
+        };
+        if wanted {
+            match wayland::connect() {
+                Ok(conn) => return wayland::run(conn, config, opts, prompt, startup_time).await,
+                // The compositor the environment tells about can be gone while its X server
+                // or another one is there.
+                Err(err)
+                    if cfg!(feature = "x11")
+                        && config.window_system == WindowSystem::Auto
+                        && env_is_set("DISPLAY") =>
+                {
+                    debug!("{err}: trying X11");
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    #[cfg(not(feature = "wayland"))]
+    if config.window_system == WindowSystem::Wayland {
+        bail!("window_system is Wayland but this xaskpass is built without it");
+    }
+
+    #[cfg(feature = "x11")]
+    return x11::run(config, opts, prompt, startup_time).await;
+    #[cfg(not(feature = "x11"))]
+    bail!("window_system is X11 but this xaskpass is built without it");
 }
 
 #[derive(Parser)]
@@ -205,7 +268,7 @@ fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) ->
                     info!("got sigterm");
                 }
             }
-            ret = x11::run(config, opts, prompt, startup_time) => {
+            ret = run_dialog(config, opts, prompt, startup_time) => {
                 match ret? {
                     Some(Answer::Passphrase(pass)) => {
                         // The reader can be gone already.

@@ -267,6 +267,7 @@ pub struct Config {
     pub show_hostname: bool,
     pub resizable: bool,
     pub depth: u8,
+    pub window_system: WindowSystem,
     pub dialog: Dialog,
 }
 
@@ -278,9 +279,19 @@ impl Default for Config {
             show_hostname: true,
             resizable: false,
             depth: 32,
+            window_system: WindowSystem::Auto,
             dialog: Dialog::default(),
         }
     }
+}
+
+/// What the dialog is shown with.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowSystem {
+    /// Wayland when the environment tells about a compositor and X11 otherwise.
+    Auto,
+    X11,
+    Wayland,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

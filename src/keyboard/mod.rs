@@ -30,9 +30,10 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    /// `new_state` makes the state of the keyboard in the context it is given. It panics when
-    /// it cannot.
-    fn new(new_state: impl FnOnce(*mut ffi::xkb_context) -> *mut ffi::xkb_state) -> Self {
+    /// `new_state` makes the state of the keyboard in the context it is given.
+    fn new(
+        new_state: impl FnOnce(*mut ffi::xkb_context) -> Result<*mut ffi::xkb_state>,
+    ) -> Result<Self> {
         let context = unsafe { ffi::xkb_context_new(ffi::xkb_context_flags::XKB_CONTEXT_NO_FLAGS) };
         assert!(!context.is_null(), "xkb context creation failed");
 
@@ -44,19 +45,47 @@ impl Keyboard {
             Ok(compose) => Some(compose),
         };
 
-        let state = new_state(context);
+        let state = match new_state(context) {
+            Ok(state) => state,
+            Err(err) => {
+                // The compose state has to go before the context it was made in.
+                drop(compose);
+                unsafe { ffi::xkb_context_unref(context) }
+                return Err(err);
+            }
+        };
 
-        Self {
+        Ok(Self {
             state,
             context,
             compose,
-        }
+        })
     }
 
     /// Takes another state into use, for example when the layout has changed.
     fn set_state(&mut self, state: *mut ffi::xkb_state) {
         unsafe { ffi::xkb_state_unref(self.state) }
         self.state = state;
+    }
+
+    /// The keyboard which has the keymap `keymap`, which is the text of one.
+    #[cfg(feature = "wayland")]
+    pub fn from_keymap(keymap: &[u8]) -> Result<Self> {
+        Self::new(|context| unsafe { state_from_keymap(context, keymap) })
+    }
+
+    /// Takes the keymap `keymap` into use, which is the text of one.
+    #[cfg(feature = "wayland")]
+    pub fn set_keymap(&mut self, keymap: &[u8]) -> Result<()> {
+        let state = unsafe { state_from_keymap(self.context, keymap)? };
+        self.set_state(state);
+        Ok(())
+    }
+
+    /// Tells if the key types again and again while it is held.
+    #[cfg(feature = "wayland")]
+    pub fn key_repeats(&self, key: Keycode) -> bool {
+        unsafe { ffi::xkb_keymap_key_repeats(ffi::xkb_state_get_keymap(self.state), key) == 1 }
     }
 
     pub fn key_get_utf8(&self, key: Keycode, buf: &mut [u8]) -> usize {
@@ -147,6 +176,33 @@ impl Keyboard {
             _ => pango::Direction::Neutral,
         }
     }
+}
+
+/// The state of a keyboard which has the keymap `keymap`, with no key held.
+#[cfg(feature = "wayland")]
+unsafe fn state_from_keymap(
+    context: *mut ffi::xkb_context,
+    keymap: &[u8],
+) -> Result<*mut ffi::xkb_state> {
+    // The text can end in a NUL, which is not a part of it.
+    let len = keymap.iter().position(|c| *c == 0).unwrap_or(keymap.len());
+    let keymap = ffi::xkb_keymap_new_from_buffer(
+        context,
+        keymap.as_ptr().cast(),
+        len,
+        ffi::xkb_keymap_format::XKB_KEYMAP_FORMAT_TEXT_V1,
+        ffi::xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
+    );
+    if keymap.is_null() {
+        bail!("the keymap is not valid");
+    }
+    let state = ffi::xkb_state_new(keymap);
+    // The state keeps the keymap.
+    ffi::xkb_keymap_unref(keymap);
+    if state.is_null() {
+        bail!("xkb state creation failed");
+    }
+    Ok(state)
 }
 
 /// Tells if Ctrl is active and the layout does not use it to choose what the key types.
@@ -414,6 +470,32 @@ mod tests {
     #[test]
     fn shortcut_sym_of_other_than_letter() {
         assert_eq!(shortcut_sym(c"ru,us", KEY_RETURN), keysyms::XKB_KEY_Return);
+    }
+
+    #[cfg(feature = "wayland")]
+    #[test]
+    fn keyboard_from_keymap() {
+        // The text of a keymap, like the one a compositor gives.
+        let text = with_mods_held(c"us", &[], |state| unsafe {
+            let text = ffi::xkb_keymap_get_as_string(
+                ffi::xkb_state_get_keymap(state),
+                ffi::xkb_keymap_format::XKB_KEYMAP_FORMAT_TEXT_V1,
+            );
+            assert!(!text.is_null());
+            let owned = CStr::from_ptr(text).to_bytes_with_nul().to_vec();
+            libc::free(text.cast());
+            owned
+        });
+        let mut keyboard = Keyboard::from_keymap(&text).unwrap();
+        assert_eq!(keyboard.key_get_one_sym(KEY_U), keysyms::XKB_KEY_u);
+        assert!(keyboard.key_repeats(KEY_U));
+        keyboard.set_keymap(&text).unwrap();
+        assert_eq!(
+            keyboard.key_get_one_sym(KEY_RETURN),
+            keysyms::XKB_KEY_Return
+        );
+
+        assert!(Keyboard::from_keymap(b"not a keymap\0").is_err());
     }
 
     #[test]
