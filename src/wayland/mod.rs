@@ -616,7 +616,7 @@ impl Context {
     }
 
     /// Takes the keymap the compositor gave into use.
-    fn set_keymap(&mut self, dialog: &Dialog, fd: &OwnedFd, size: u32) -> Result<()> {
+    fn set_keymap(&mut self, dialog: &mut Dialog, fd: &OwnedFd, size: u32) -> Result<()> {
         debug!("keymap of {size} bytes");
         let len = size as usize;
         if len == 0 {
@@ -645,6 +645,9 @@ impl Context {
         unsafe { libc::munmap(ptr, len) };
         let keyboard = keyboard.context("the keymap of the compositor")?;
         dialog.set_keyboard(&keyboard);
+        // The new keymap starts with no modifiers until the compositor tells them: what is
+        // typed is not in capitals, whatever was told with the keymap before.
+        dialog.set_caps_lock(keyboard.caps_lock());
         self.keyboard = Some(keyboard);
         // The key which is held can be another one now.
         self.repeat = None;
