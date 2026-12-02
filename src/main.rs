@@ -218,8 +218,7 @@ fn run_logged(cfg_loader: &config::Loader, opts: Opts, startup_time: Instant) ->
     }
 
     if opts.gen_config {
-        let cfg = config::Config::default();
-        config::Loader::print(&cfg)?;
+        config::Loader::print_default()?;
         return Ok(0);
     }
 

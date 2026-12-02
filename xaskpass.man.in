@@ -59,7 +59,10 @@ See \fB\-h\fR or \fB\-\-help\fR for all options.
 \fBxaskpass\fR first tries to read configuration file from
 $XDG_CONFIG_HOME/xaskpass/xaskpass.toml. If not found,
 $XDG_CONFIG_DIRS/xaskpass/xaskpass.toml is tried.
-A default configuration file with comments should be in /etc/xdg/xaskpass/xaskpass.default.toml.
+A default configuration file with comments should be in /etc/xdg/xaskpass/xaskpass.default.toml,
+and \fB\-\-gen\-config\fR prints it. A configuration file needs to have only the settings it
+changes. The setting \fItheme\fR of the table \fIdialog\fR chooses the colors and the shapes of
+the dialog: \fILight\fR, \fIDark\fR or \fIArc\fR.
 A setting which \fBxaskpass\fR does not know is left out with a warning.
 .SH ENVIRONMENT
 .TP

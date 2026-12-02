@@ -8,6 +8,9 @@ use toml::Value;
 use crate::errors::{Context as _, Error, Result};
 use crate::{bail, NAME};
 
+/// The default configuration with comments.
+const DEFAULT_FILE: &str = include_str!("../xaskpass.default.toml");
+
 pub struct Loader {
     pub xdg_dirs: xdg::BaseDirectories,
 }
@@ -28,10 +31,10 @@ impl Loader {
         // A file which was found and not given is not known to the user otherwise.
         let file = || format!("config file {}", path.display());
         let data = std::fs::read_to_string(path).with_context(file)?;
-        let config = Config::from_toml(&data).with_context(file)?;
-        // The settings as they were written tell what the ones above do not: a setting which
-        // is not known is left out without an error, and it is most likely a typing error.
-        let written: toml::Table = toml::from_str(&data).with_context(file)?;
+        // The settings as they were written tell what the configuration does not: a setting
+        // which is not known is left out without an error, and it is most likely a typing
+        // error.
+        let (config, written, known) = Config::read(&data).with_context(file)?;
         if let Some((setting, number)) = non_finite_number(&written, "") {
             bail!(
                 "{}: invalid {setting} {number}: it has to be a finite number",
@@ -39,18 +42,19 @@ impl Loader {
             );
         }
         let mut unknown = Vec::new();
-        unknown_settings(&written, &known_settings()?, "", &mut unknown);
+        unknown_settings(&written, &known, "", &mut unknown);
         for setting in unknown {
             warn!("{}: unknown setting {setting}", path.display());
         }
         Ok(config)
     }
 
-    pub fn print(cfg: &Config) -> Result<()> {
-        let toml = toml::to_string_pretty(cfg).context("toml serialize")?;
+    /// Prints the default configuration as the file which tells what the settings are. What
+    /// a theme sets is not set in it, so the file can be used with any theme.
+    pub fn print_default() -> Result<()> {
         // The reader can be gone already.
         std::io::stdout()
-            .write_all(toml.as_bytes())
+            .write_all(DEFAULT_FILE.as_bytes())
             .context("writing the configuration")?;
         Ok(())
     }
@@ -65,21 +69,23 @@ fn setting_name(table: &str, key: &str) -> String {
     }
 }
 
-/// Every setting there is: the default configuration with the tables of every type of an
-/// indicator, of which a configuration has only the one in use.
-fn known_settings() -> Result<toml::Table> {
+/// Every setting there is with what a theme has for it: the configuration of the theme with
+/// the tables of every type of an indicator, of which a configuration has only the one in use.
+fn theme_settings(theme: Theme) -> std::result::Result<toml::Table, toml::ser::Error> {
     let strings = |strings| IndicatorType::Strings {
         strings: IndicatorStrings {
             strings,
-            ..IndicatorStrings::default()
+            ..IndicatorStrings::themed(theme)
         },
     };
     let indicator_types = [
+        // The default one is the first, so that it is the one the settings tell to be in use.
+        Indicator::themed(theme).indicator_type,
         IndicatorType::Circle {
-            circle: IndicatorCircle::default(),
+            circle: IndicatorCircle::themed(theme),
         },
         IndicatorType::Classic {
-            classic: IndicatorClassic::default(),
+            classic: IndicatorClassic::themed(theme),
         },
         strings(StringType::Asterisk {
             asterisk: Asterisk::default(),
@@ -91,22 +97,24 @@ fn known_settings() -> Result<toml::Table> {
             disco: Disco::default(),
         }),
     ];
-    let mut known = toml::Table::new();
+    let mut settings = toml::Table::new();
     for indicator_type in indicator_types {
-        let mut config = Config::default();
+        let mut config = Config::themed(theme);
         config.dialog.indicator.indicator_type = indicator_type;
-        merge_tables(
-            &mut known,
-            toml::Table::try_from(config).context("toml serialize")?,
-        );
+        merge_tables(&mut settings, toml::Table::try_from(config)?);
     }
-    // What every button has: a label is always of one button.
-    let every_button =
-        toml::Table::try_from(ClipboardButton::default()).context("toml serialize")?;
-    if let Some(Value::Table(dialog)) = known.get_mut("dialog") {
-        dialog.insert(EVERY_BUTTON.into(), Value::Table(every_button));
+    Ok(settings)
+}
+
+/// Makes every setting there is of the settings of a theme, which do not have the table of
+/// every button. It has what a button without a label has: a label is always of one button.
+fn known_settings(mut settings: toml::Table) -> toml::Table {
+    if let Some(Value::Table(dialog)) = settings.get_mut("dialog") {
+        if let Some(button) = dialog.get("clipboard_button").cloned() {
+            dialog.insert(EVERY_BUTTON.into(), button);
+        }
     }
-    Ok(known)
+    settings
 }
 
 /// Adds to `into` what it does not have of `from`.
@@ -278,21 +286,39 @@ pub struct Config {
 }
 
 impl Config {
-    /// The settings of `toml` on top of the default ones.
+    /// The settings of `toml` on top of the ones of its theme.
     ///
     /// A table of the configuration has its own defaults for what is left out of it, and they
     /// are not always what the table has by default in the place it is in: every button has
     /// a label of its own, for example. So the defaults are put under what was written before
     /// it is read.
+    #[cfg(test)]
     pub fn from_toml(toml: &str) -> std::result::Result<Self, toml::de::Error> {
+        Self::read(toml).map(|(config, ..)| config)
+    }
+
+    /// Like `from_toml`, with the settings as they were written and with every setting
+    /// there is.
+    fn read(toml: &str) -> std::result::Result<(Self, toml::Table, toml::Table), toml::de::Error> {
         // These are the ones which tell where in the text an error is.
-        toml::from_str::<Self>(toml)?;
+        let theme = toml::from_str::<Self>(toml)?.dialog.theme;
         toml::from_str::<EveryButton>(toml)?;
-        let mut written: toml::Table = toml::from_str(toml)?;
-        spread_button_settings(&mut written);
-        let defaults = toml::Table::try_from(Self::default()).map_err(serde::de::Error::custom)?;
-        merge_tables(&mut written, defaults);
-        written.try_into()
+        let written: toml::Table = toml::from_str(toml)?;
+        // With the tables of every type of an indicator: the type which is chosen has what the
+        // theme has for it too.
+        let defaults = theme_settings(theme).map_err(serde::de::Error::custom)?;
+        let mut settings = written.clone();
+        spread_button_settings(&mut settings);
+        merge_tables(&mut settings, defaults.clone());
+        Ok((settings.try_into()?, written, known_settings(defaults)))
+    }
+
+    /// The default configuration with the colors and the shapes of `theme`.
+    pub fn themed(theme: Theme) -> Self {
+        Self {
+            dialog: Dialog::themed(theme),
+            ..Self::default()
+        }
     }
 }
 
@@ -354,6 +380,21 @@ impl Default for Config {
     }
 }
 
+/// The colors and the shapes of the dialog: what the settings for them are when they are not
+/// set.
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+    /// The look the dialog had before it had themes, after the GTK theme of that name.
+    Arc,
+}
+
+fn color(color: &str) -> Rgba {
+    color.parse().expect("a valid color")
+}
+
 /// What the dialog is shown with.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowSystem {
@@ -366,6 +407,7 @@ pub enum WindowSystem {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Dialog {
+    pub theme: Theme,
     #[serde(serialize_with = "option_explicit_serialize")]
     #[serde(deserialize_with = "option_explicit_none")]
     pub font: Option<String>,
@@ -403,29 +445,70 @@ pub struct Dialog {
 
 impl Default for Dialog {
     fn default() -> Self {
-        let button = Button::default();
-        let ok_button = TextButton {
-            label: "OK".into(),
-            foreground: "#5c616c".parse().unwrap(),
-            button: button.clone(),
+        Self::themed(Theme::default())
+    }
+}
+
+impl Dialog {
+    fn themed(theme: Theme) -> Self {
+        let button = Button::themed(theme);
+        // The text of the dialog, the text of a button with an action of the dialog and the
+        // text of a button of the indicator.
+        let (foreground, button_foreground, indicator_button_foreground) = match theme {
+            Theme::Light => ("#303034", "#303034", "#5e5e64"),
+            Theme::Dark => ("#eeeeee", "#eeeeee", "#c0c0c0"),
+            Theme::Arc => ("#5c616c", "#5c616c", "#5c616c"),
+        };
+        let (background, radius, border_color) = match theme {
+            Theme::Light => ("#fafafb", 12.0, "#00000033"),
+            Theme::Dark => ("#242424", 12.0, "#ffffff26"),
+            Theme::Arc => ("#f5f6f7ee", 4.0, "#00000040"),
         };
         let cancel_button = TextButton {
             label: "Cancel".into(),
-            ..ok_button.clone()
+            foreground: color(button_foreground),
+            button: button.clone(),
         };
-
+        let ok_button = TextButton {
+            label: "OK".into(),
+            ..match theme {
+                // The one which is pressed with Enter has the color which stands out.
+                Theme::Light | Theme::Dark => TextButton {
+                    foreground: color("#ffffff"),
+                    button: Button {
+                        background: color("#3584e4"),
+                        background_hover: color("#4a90e9"),
+                        background_pressed: color("#2a6fc9"),
+                        border_color: color("#3584e4"),
+                        border_color_pressed: color("#2a6fc9"),
+                        ..button.clone()
+                    },
+                    ..cancel_button.clone()
+                },
+                Theme::Arc => cancel_button.clone(),
+            }
+        };
+        // The buttons of the indicator are small ones beside it.
         let plaintext_button = TextButton {
             label: "abc".into(),
-            ..ok_button.clone()
+            foreground: color(indicator_button_foreground),
+            button: Button {
+                horizontal_spacing: match theme {
+                    Theme::Light | Theme::Dark => Some(10.0),
+                    Theme::Arc => None,
+                },
+                ..button.clone()
+            },
         };
 
         Self {
-            foreground: "#5c616c".parse().unwrap(),
-            indicator_label_foreground: "#5c616c".parse().unwrap(),
-            background: "#f5f6f7ee".parse().unwrap(),
-            radius: 10.0,
+            theme,
+            foreground: color(foreground),
+            indicator_label_foreground: color(foreground),
+            background: color(background),
+            radius,
             border_width: 1.0,
-            border_color: "#00000040".parse().unwrap(),
+            border_color: color(border_color),
             label: "Please enter your authentication passphrase:".into(),
             yes_label: "Yes".into(),
             no_label: "No".into(),
@@ -442,13 +525,14 @@ impl Default for Dialog {
             cancel_button,
             plaintext_button,
             clipboard_button: ClipboardButton {
-                foreground: "#5c616c".parse().unwrap(),
+                foreground: color(indicator_button_foreground),
                 button,
             },
-            indicator: Indicator::default(),
+            indicator: Indicator::themed(theme),
         }
     }
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClipboardButton {
@@ -459,10 +543,7 @@ pub struct ClipboardButton {
 
 impl Default for ClipboardButton {
     fn default() -> Self {
-        Self {
-            foreground: "#5c616c".parse().unwrap(),
-            button: Button::default(),
-        }
+        Dialog::default().clipboard_button
     }
 }
 
@@ -479,8 +560,7 @@ impl Default for TextButton {
     fn default() -> Self {
         Self {
             label: "label".into(),
-            foreground: "#5c616c".parse().unwrap(),
-            button: Button::default(),
+            ..Dialog::default().cancel_button
         }
     }
 }
@@ -517,22 +597,50 @@ pub struct Button {
 
 impl Default for Button {
     fn default() -> Self {
-        Self {
-            background: "#fcfdfd".parse().unwrap(),
+        Self::themed(Theme::default())
+    }
+}
+
+impl Button {
+    fn themed(theme: Theme) -> Self {
+        // A button without a border, which tells that it is pressed with its color only.
+        let flat = |background, hover, pressed| Self {
+            background: color(background),
             background_stop: None,
-            background_pressed: "#d3d8e2".parse().unwrap(),
+            background_pressed: color(pressed),
             background_pressed_stop: None,
-            background_hover: "#ffffff".parse().unwrap(),
+            background_hover: color(hover),
             background_hover_stop: None,
             horizontal_spacing: None,
-            vertical_spacing: None,
-            border_width: 1.0,
-            border_color: "#cfd6e6".parse().unwrap(),
-            border_color_pressed: "#b7c0d3".parse().unwrap(),
-            radius_x: 2.0,
-            radius_y: 2.0,
-            pressed_adjustment_x: 1.0,
-            pressed_adjustment_y: 1.0,
+            vertical_spacing: Some(8.0),
+            border_width: 0.0,
+            border_color: color(background),
+            border_color_pressed: color(pressed),
+            radius_x: 6.0,
+            radius_y: 6.0,
+            pressed_adjustment_x: 0.0,
+            pressed_adjustment_y: 0.0,
+        };
+        match theme {
+            Theme::Light => flat("#e6e6e9", "#dcdce0", "#cfcfd4"),
+            Theme::Dark => flat("#3a3a3a", "#454545", "#505050"),
+            Theme::Arc => Self {
+                background: color("#fcfdfd"),
+                background_stop: None,
+                background_pressed: color("#d3d8e2"),
+                background_pressed_stop: None,
+                background_hover: color("#ffffff"),
+                background_hover_stop: None,
+                horizontal_spacing: None,
+                vertical_spacing: None,
+                border_width: 1.0,
+                border_color: color("#cfd6e6"),
+                border_color_pressed: color("#b7c0d3"),
+                radius_x: 2.0,
+                radius_y: 2.0,
+                pressed_adjustment_x: 1.0,
+                pressed_adjustment_y: 1.0,
+            },
         }
     }
 }
@@ -599,11 +707,21 @@ pub struct IndicatorClassic {
 
 impl Default for IndicatorClassic {
     fn default() -> Self {
+        Self::themed(Theme::default())
+    }
+}
+
+impl IndicatorClassic {
+    fn themed(theme: Theme) -> Self {
+        let radius = match theme {
+            Theme::Light | Theme::Dark => 6.0,
+            Theme::Arc => 2.0,
+        };
         Self {
             min_count: 3,
             max_count: 3,
-            radius_x: 2.0,
-            radius_y: 2.0,
+            radius_x: radius,
+            radius_y: radius,
             horizontal_spacing: None,
             element_height: None,
             element_width: None,
@@ -631,6 +749,12 @@ pub struct IndicatorCircle {
 
 impl Default for IndicatorCircle {
     fn default() -> Self {
+        Self::themed(Theme::default())
+    }
+}
+
+impl IndicatorCircle {
+    fn themed(theme: Theme) -> Self {
         Self {
             diameter: None,
             rotate: true,
@@ -640,7 +764,8 @@ impl Default for IndicatorCircle {
             spacing_angle: 0.5,
             indicator_count: 3,
             indicator_width: None,
-            lock_color: "#ffffff".parse().unwrap(),
+            // The background of the indicator.
+            lock_color: IndicatorCommon::themed(theme).background,
         }
     }
 }
@@ -787,13 +912,30 @@ where
 
 impl Default for IndicatorStrings {
     fn default() -> Self {
-        Self {
-            horizontal_spacing: None,
-            vertical_spacing: None,
-            radius_x: 2.0,
-            radius_y: 2.0,
-            strings: StringType::Asterisk {
-                asterisk: Asterisk::default(),
+        Self::themed(Theme::default())
+    }
+}
+
+impl IndicatorStrings {
+    fn themed(theme: Theme) -> Self {
+        let strings = StringType::Asterisk {
+            asterisk: Asterisk::default(),
+        };
+        match theme {
+            // As high as the buttons and with their corners.
+            Theme::Light | Theme::Dark => Self {
+                horizontal_spacing: Some(10.0),
+                vertical_spacing: Some(8.0),
+                radius_x: 6.0,
+                radius_y: 6.0,
+                strings,
+            },
+            Theme::Arc => Self {
+                horizontal_spacing: None,
+                vertical_spacing: None,
+                radius_x: 2.0,
+                radius_y: 2.0,
+                strings,
             },
         }
     }
@@ -836,11 +978,17 @@ where
 
 impl Default for Indicator {
     fn default() -> Self {
+        Self::themed(Theme::default())
+    }
+}
+
+impl Indicator {
+    fn themed(theme: Theme) -> Self {
         Self {
             indicator_type: IndicatorType::Circle {
-                circle: IndicatorCircle::default(),
+                circle: IndicatorCircle::themed(theme),
             },
-            common: IndicatorCommon::default(),
+            common: IndicatorCommon::themed(theme),
         }
     }
 }
@@ -869,18 +1017,36 @@ pub struct IndicatorCommon {
 
 impl Default for IndicatorCommon {
     fn default() -> Self {
-        Self {
-            border_width: 1.0,
-            foreground: "#5c616c".parse().unwrap(),
-            background: "#ffffff".parse().unwrap(),
-            background_stop: None,
-            blink: true,
-            border_color: "#cfd6e6".parse().unwrap(),
-            border_color_focused: "#5294e2".parse().unwrap(),
-            border_color_rejected: "#f04a50".parse().unwrap(),
-            caps_lock_color: Some("#e5a50a".parse().unwrap()),
-            indicator_color: "#d3d8e2".parse().unwrap(),
-            indicator_color_stop: None,
+        Self::themed(Theme::default())
+    }
+}
+
+impl IndicatorCommon {
+    fn themed(theme: Theme) -> Self {
+        let common =
+            |foreground, background, border, focused, rejected, caps_lock, indicator| Self {
+                border_width: 1.0,
+                foreground: color(foreground),
+                background: color(background),
+                background_stop: None,
+                blink: true,
+                border_color: color(border),
+                border_color_focused: color(focused),
+                border_color_rejected: color(rejected),
+                caps_lock_color: Some(color(caps_lock)),
+                indicator_color: color(indicator),
+                indicator_color_stop: None,
+            };
+        match theme {
+            Theme::Light => common(
+                "#303034", "#ffffff", "#c8c8ce", "#3584e4", "#e01b24", "#c88800", "#99c1f1",
+            ),
+            Theme::Dark => common(
+                "#eeeeee", "#1e1e1e", "#4a4a4a", "#78aeed", "#ff7b63", "#f8e45c", "#1a5fb4",
+            ),
+            Theme::Arc => common(
+                "#5c616c", "#ffffff", "#cfd6e6", "#5294e2", "#f04a50", "#e5a50a", "#d3d8e2",
+            ),
         }
     }
 }
@@ -913,20 +1079,141 @@ mod tests {
         Config::from_toml(toml).unwrap()
     }
 
+    fn to_toml(config: &Config) -> String {
+        toml::to_string_pretty(config).unwrap()
+    }
+
+    /// Fails with the lines which are not the same in the two.
+    #[track_caller]
+    fn assert_same(left: &str, right: &str) {
+        let differ: Vec<_> = left
+            .lines()
+            .zip(right.lines())
+            .filter(|(left, right)| left != right)
+            .collect();
+        assert!(differ.is_empty(), "{differ:#?}");
+        assert_eq!(left.lines().count(), right.lines().count());
+    }
+
+    /// The default file with the settings which are commented out in it set. They are the
+    /// ones of a theme. A commented out setting which the table also has without a comment
+    /// is only an example of another value.
+    fn default_file_with_theme_settings() -> String {
+        fn setting(line: &str) -> Option<&str> {
+            let (key, value) = line.split_once(" = ")?;
+            let simple = |c: char| c.is_ascii_lowercase() || c == '_';
+            (!key.is_empty() && key.chars().all(simple) && !value.is_empty()).then_some(key)
+        }
+        let mut file = String::new();
+        // The tables one by one, the settings before the first one as one of them.
+        let mut rest = DEFAULT_FILE;
+        while !rest.is_empty() {
+            let end = rest[1..].find("\n[").map_or(rest.len(), |i| i + 2);
+            let (table, after) = rest.split_at(end);
+            rest = after;
+            let mut set: Vec<&str> = table.lines().filter_map(setting).collect();
+            for line in table.lines() {
+                match line
+                    .strip_prefix('#')
+                    .and_then(|line| Some((line, setting(line)?)))
+                {
+                    Some((line, key)) if !set.contains(&key) => {
+                        set.push(key);
+                        file.push_str(line);
+                    }
+                    _ => file.push_str(line),
+                }
+                file.push('\n');
+            }
+        }
+        file
+    }
+
     #[test]
     fn default_file_is_the_default() {
-        let config = parse(include_str!("../xaskpass.default.toml"));
-        let default = toml::to_string_pretty(&Config::default()).unwrap();
-        assert_eq!(toml::to_string_pretty(&config).unwrap(), default);
-        // What --gen-config prints can be read back.
-        assert_eq!(toml::to_string_pretty(&parse(&default)).unwrap(), default);
+        let default = to_toml(&Config::default());
+        assert_same(&to_toml(&parse(DEFAULT_FILE)), &default);
+        // What the default is can be read back.
+        assert_same(&to_toml(&parse(&default)), &default);
+    }
+
+    #[test]
+    fn default_file_tells_the_settings_of_the_theme() {
+        let file = default_file_with_theme_settings();
+        // Something is set by it which the default file does not set.
+        assert!(file.contains("\nbackground = "));
+        assert!(!DEFAULT_FILE.contains("\nbackground = "));
+        // The settings are set to what they are by default, also when the theme is another.
+        let default = to_toml(&Config::default());
+        assert_same(&to_toml(&parse(&file)), &default);
+        let dark = file.replace("theme = 'Light'", "theme = 'Dark'");
+        assert_ne!(dark, file);
+        let mut config = parse(&dark);
+        assert_eq!(config.dialog.theme, Theme::Dark);
+        config.dialog.theme = Theme::Light;
+        assert_same(&to_toml(&config), &default);
+        // Every table of an indicator has what is in the default file.
+        let mut settings = known_settings(theme_settings(Theme::default()).unwrap());
+        let known = settings.clone();
+        merge_tables(&mut settings, toml::from_str(&file).unwrap());
+        assert_same(
+            &toml::to_string(&settings).unwrap(),
+            &toml::to_string(&known).unwrap(),
+        );
+    }
+
+    #[test]
+    fn theme_is_followed() {
+        // The file which is given to be copied does not set what a theme sets.
+        for (name, theme) in [
+            ("Dark", Theme::Dark),
+            ("Arc", Theme::Arc),
+            ("Light", Theme::Light),
+        ] {
+            let themed = to_toml(&Config::themed(theme));
+            let file = DEFAULT_FILE.replace("theme = 'Light'", &format!("theme = '{name}'"));
+            assert_same(&to_toml(&parse(&file)), &themed);
+            assert_eq!(
+                to_toml(&parse(&format!("[dialog]\ntheme = '{name}'"))),
+                themed
+            );
+        }
+        assert_ne!(
+            to_toml(&Config::themed(Theme::Dark)),
+            to_toml(&Config::default())
+        );
+
+        // What is set is used instead of what the theme has.
+        let config = parse("[dialog]\ntheme = 'Dark'\nbackground = '#010203'");
+        assert_eq!(config.dialog.background.blue, 3);
+        assert_eq!(
+            config.dialog.foreground.red,
+            Dialog::themed(Theme::Dark).foreground.red
+        );
+
+        // The tables of a type which is not the default one are the ones of the theme too.
+        let config = parse(
+            "[dialog]\ntheme = 'Arc'\n[dialog.indicator]\ntype = 'Strings'\n\
+             [dialog.indicator.strings]\nradius_y = 9",
+        );
+        let IndicatorType::Strings { strings } = config.dialog.indicator.indicator_type else {
+            panic!("not strings");
+        };
+        let arc = IndicatorStrings::themed(Theme::Arc);
+        assert!((strings.radius_x - arc.radius_x).abs() < f64::EPSILON);
+        assert!((strings.radius_y - 9.0).abs() < f64::EPSILON);
+        assert_eq!(strings.vertical_spacing, arc.vertical_spacing);
+        assert_ne!(
+            strings.vertical_spacing,
+            IndicatorStrings::default().vertical_spacing
+        );
     }
 
     fn unknown(toml: &str) -> Vec<String> {
         let mut unknown = Vec::new();
         unknown_settings(
             &toml::from_str(toml).unwrap(),
-            &known_settings().unwrap(),
+            &known_settings(theme_settings(Theme::default()).unwrap()),
             "",
             &mut unknown,
         );
@@ -936,10 +1223,7 @@ mod tests {
     #[test]
     fn default_file_has_only_known_settings() {
         // The file has the tables of every type of an indicator.
-        assert_eq!(
-            unknown(include_str!("../xaskpass.default.toml")),
-            Vec::<String>::new()
-        );
+        assert_eq!(unknown(DEFAULT_FILE), Vec::<String>::new());
         assert_eq!(
             unknown("[dialog]\nfont_file = '/a/font.ttf'"),
             Vec::<String>::new()
@@ -968,7 +1252,7 @@ mod tests {
         let find = |toml: &str| {
             non_finite_number(&toml::from_str(toml).unwrap(), "").map(|(setting, _)| setting)
         };
-        assert_eq!(find(include_str!("../xaskpass.default.toml")), None);
+        assert_eq!(find(DEFAULT_FILE), None);
         assert_eq!(
             find("[dialog.ok_button]\nradius_x = nan").as_deref(),
             Some("dialog.ok_button.radius_x")

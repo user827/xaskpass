@@ -88,7 +88,22 @@ times as large. `dialog.scale` scales the dialog on top of these.
 
 Xaskpass first tries to read configuration from `$XDG_CONFIG_HOME/xaskpass/xaskpass.toml`. If not found,
 `$XDG_CONFIG_DIRS/xaskpass/xaskpass.toml` is tried.
-A default configuration file with comments can be found [here](xaskpass.default.toml).
+A default configuration file with comments can be found [here](xaskpass.default.toml),
+and `xaskpass --gen-config` prints it. A configuration file needs to have only
+the settings it changes.
+
+The colors and the shapes of the dialog come from a theme, which is `Light`,
+`Dark` or `Arc`, the look the dialog had before it had themes. Every one of
+them can still be set by itself:
+```toml
+[dialog]
+theme = 'Dark'
+
+# for every button
+[dialog.button]
+radius_x = 3
+radius_y = 3
+```
 
 To make the startup time faster, for example, the font file used can be specified with
 ```toml
