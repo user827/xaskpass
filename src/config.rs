@@ -28,7 +28,7 @@ impl Loader {
         // A file which was found and not given is not known to the user otherwise.
         let file = || format!("config file {}", path.display());
         let data = std::fs::read_to_string(path).with_context(file)?;
-        let config = toml::from_str(&data).with_context(file)?;
+        let config = Config::from_toml(&data).with_context(file)?;
         // The settings as they were written tell what the ones above do not: a setting which
         // is not known is left out without an error, and it is most likely a typing error.
         let written: toml::Table = toml::from_str(&data).with_context(file)?;
@@ -269,6 +269,23 @@ pub struct Config {
     pub depth: u8,
     pub window_system: WindowSystem,
     pub dialog: Dialog,
+}
+
+impl Config {
+    /// The settings of `toml` on top of the default ones.
+    ///
+    /// A table of the configuration has its own defaults for what is left out of it, and they
+    /// are not always what the table has by default in the place it is in: every button has
+    /// a label of its own, for example. So the defaults are put under what was written before
+    /// it is read.
+    pub fn from_toml(toml: &str) -> std::result::Result<Self, toml::de::Error> {
+        // This is the one which tells where in the text an error is.
+        toml::from_str::<Self>(toml)?;
+        let mut written: toml::Table = toml::from_str(toml)?;
+        let defaults = toml::Table::try_from(Self::default()).map_err(serde::de::Error::custom)?;
+        merge_tables(&mut written, defaults);
+        written.try_into()
+    }
 }
 
 impl Default for Config {
@@ -826,7 +843,7 @@ mod tests {
     use super::*;
 
     fn parse(toml: &str) -> Config {
-        toml::from_str(toml).unwrap()
+        Config::from_toml(toml).unwrap()
     }
 
     #[test]
@@ -901,6 +918,33 @@ mod tests {
     }
 
     #[test]
+    fn written_table_keeps_its_other_defaults() {
+        let config = parse("[dialog.cancel_button]\nradius_x = 5");
+        let default = Dialog::default();
+        let button = config.dialog.cancel_button;
+        assert!((button.button.radius_x - 5.0).abs() < f64::EPSILON);
+        assert_eq!(button.label, default.cancel_button.label);
+        assert_ne!(button.label, TextButton::default().label);
+        assert_eq!(config.dialog.ok_button.label, default.ok_button.label);
+
+        // The tables of another type than the default one are not in the defaults.
+        let config = parse(
+            "[dialog.indicator]\ntype = 'Classic'\n[dialog.indicator.classic]\nmax_count = 5",
+        );
+        let IndicatorType::Classic { classic } = config.dialog.indicator.indicator_type else {
+            panic!("not classic");
+        };
+        assert_eq!(classic.max_count, 5);
+        assert_eq!(classic.min_count, IndicatorClassic::default().min_count);
+    }
+
+    #[test]
+    fn errors_tell_where_they_are() {
+        let err = Config::from_toml("[dialog]\nscale = 'large'").unwrap_err();
+        assert!(err.to_string().contains("line 2"), "{err}");
+    }
+
+    #[test]
     fn indicator_type_can_be_left_out() {
         let config = parse("[dialog.indicator]\nblink = false");
         assert!(!config.dialog.indicator.common.blink);
@@ -936,7 +980,7 @@ mod tests {
         };
         assert_eq!(classic.max_count, 5);
 
-        assert!(toml::from_str::<Config>("[dialog.indicator]\ntype = 'Square'").is_err());
+        assert!(Config::from_toml("[dialog.indicator]\ntype = 'Square'").is_err());
     }
 
     #[test]
