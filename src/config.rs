@@ -100,6 +100,12 @@ fn known_settings() -> Result<toml::Table> {
             toml::Table::try_from(config).context("toml serialize")?,
         );
     }
+    // What every button has: a label is always of one button.
+    let every_button =
+        toml::Table::try_from(ClipboardButton::default()).context("toml serialize")?;
+    if let Some(Value::Table(dialog)) = known.get_mut("dialog") {
+        dialog.insert(EVERY_BUTTON.into(), Value::Table(every_button));
+    }
     Ok(known)
 }
 
@@ -279,12 +285,58 @@ impl Config {
     /// a label of its own, for example. So the defaults are put under what was written before
     /// it is read.
     pub fn from_toml(toml: &str) -> std::result::Result<Self, toml::de::Error> {
-        // This is the one which tells where in the text an error is.
+        // These are the ones which tell where in the text an error is.
         toml::from_str::<Self>(toml)?;
+        toml::from_str::<EveryButton>(toml)?;
         let mut written: toml::Table = toml::from_str(toml)?;
+        spread_button_settings(&mut written);
         let defaults = toml::Table::try_from(Self::default()).map_err(serde::de::Error::custom)?;
         merge_tables(&mut written, defaults);
         written.try_into()
+    }
+}
+
+/// The tables of the buttons in the table `dialog`.
+const BUTTONS: [&str; 4] = [
+    "ok_button",
+    "cancel_button",
+    "clipboard_button",
+    "plaintext_button",
+];
+
+/// The table `dialog.button`, which has what a button has but for all of them. It is not
+/// a part of `Config`: the settings are moved from it to the buttons when a file is read.
+const EVERY_BUTTON: &str = "button";
+
+/// Reads the table of every button only to find what is wrong in it.
+#[derive(Deserialize)]
+struct EveryButton {
+    #[allow(dead_code)]
+    dialog: Option<EveryButtonDialog>,
+}
+
+#[derive(Deserialize)]
+struct EveryButtonDialog {
+    #[allow(dead_code)]
+    button: Option<ClipboardButton>,
+}
+
+/// Gives the settings of the table of every button to the buttons which do not have the
+/// setting themselves.
+fn spread_button_settings(written: &mut toml::Table) {
+    let Some(Value::Table(dialog)) = written.get_mut("dialog") else {
+        return;
+    };
+    let Some(Value::Table(every)) = dialog.remove(EVERY_BUTTON) else {
+        return;
+    };
+    for button in BUTTONS {
+        let button = dialog
+            .entry(button)
+            .or_insert_with(|| Value::Table(toml::Table::new()));
+        if let Value::Table(button) = button {
+            merge_tables(button, every.clone());
+        }
     }
 }
 
@@ -936,6 +988,35 @@ mod tests {
         };
         assert_eq!(classic.max_count, 5);
         assert_eq!(classic.min_count, IndicatorClassic::default().min_count);
+    }
+
+    #[test]
+    fn button_table_is_for_every_button() {
+        let config = parse(
+            "[dialog.button]\nradius_x = 7\nforeground = '#010203'\n\
+             [dialog.ok_button]\nradius_x = 3\n[dialog.plaintext_button]\nlabel = 'show'",
+        );
+        let dialog = config.dialog;
+        let radius = |button: &Button| button.radius_x.round() as u8;
+        assert_eq!(radius(&dialog.ok_button.button), 3);
+        assert_eq!(radius(&dialog.cancel_button.button), 7);
+        assert_eq!(radius(&dialog.clipboard_button.button), 7);
+        assert_eq!(radius(&dialog.plaintext_button.button), 7);
+        assert_eq!(dialog.ok_button.foreground.blue, 3);
+        assert_eq!(dialog.clipboard_button.foreground.blue, 3);
+        assert_eq!(dialog.plaintext_button.label, "show");
+        assert_eq!(
+            dialog.cancel_button.label,
+            Dialog::default().cancel_button.label
+        );
+
+        assert_eq!(
+            unknown("[dialog.button]\nradius_x = 7\nlabel = 'a'\nradius = 2"),
+            ["dialog.button.label", "dialog.button.radius"]
+        );
+        // The error tells the table: the place in it is not known for a flattened one.
+        let err = Config::from_toml("[dialog]\n[dialog.button]\nradius_x = 'round'").unwrap_err();
+        assert!(err.to_string().contains("[dialog.button]"), "{err}");
     }
 
     #[test]

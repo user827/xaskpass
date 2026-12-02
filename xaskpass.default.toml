@@ -58,8 +58,9 @@ vertical_spacing = 'none'
 # is wrapped only when it would not fit on the monitor.
 text_width = 'none'
 
-[dialog.ok_button]
-label = 'OK'
+# What every button has. A button has these in its own table too: what is set
+# there is used instead of what is set here.
+[dialog.button]
 horizontal_spacing = 'none'
 vertical_spacing = 'none'
 border_width = 1.0
@@ -80,67 +81,18 @@ background_pressed_stop = 'none'
 background_hover = '#ffffff'
 background_hover_stop = 'none'
 
+[dialog.ok_button]
+label = 'OK'
+
 [dialog.cancel_button]
 label = 'Cancel'
-horizontal_spacing = 'none'
-vertical_spacing = 'none'
-border_width = 1.0
-# set both to 0 to disable rounding
-radius_x = 2.0
-radius_y = 2.0
-# 3D look:
-pressed_adjustment_x = 1.0
-pressed_adjustment_y = 1.0
-foreground = '#5c616c'
-border_color = '#cfd6e6'
-border_color_pressed = '#b7c0d3'
-background = '#fcfdfd'
-background_stop = 'none'
-background_pressed = '#d3d8e2'
-background_pressed_stop = 'none'
-background_hover = '#ffffff'
-background_hover_stop = 'none'
 
+# The button which pastes the clipboard. It has an icon instead of a label.
 [dialog.clipboard_button]
-horizontal_spacing = 'none'
-vertical_spacing = 'none'
-border_width = 1.0
-# set both to 0 to disable rounding
-radius_x = 2.0
-radius_y = 2.0
-# 3D look:
-pressed_adjustment_x = 1.0
-pressed_adjustment_y = 1.0
-foreground = '#5c616c'
-border_color = '#cfd6e6'
-border_color_pressed = '#b7c0d3'
-background = '#fcfdfd'
-background_stop = 'none'
-background_pressed = '#d3d8e2'
-background_pressed_stop = 'none'
-background_hover = '#ffffff'
-background_hover_stop = 'none'
 
+# The button which shows the passphrase. Only the Strings indicator has it.
 [dialog.plaintext_button]
 label = 'abc'
-horizontal_spacing = 'none'
-vertical_spacing = 'none'
-border_width = 1.0
-# set both to 0 to disable rounding
-radius_x = 2.0
-radius_y = 2.0
-# 3D look:
-pressed_adjustment_x = 1.0
-pressed_adjustment_y = 1.0
-foreground = '#5c616c'
-border_color = '#cfd6e6'
-border_color_pressed = '#b7c0d3'
-background = '#fcfdfd'
-background_stop = 'none'
-background_pressed = '#d3d8e2'
-background_pressed_stop = 'none'
-background_hover = '#ffffff'
-background_hover_stop = 'none'
 
 [dialog.indicator]
 border_width = 1.0
