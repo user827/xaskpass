@@ -21,7 +21,7 @@ mod event;
 
 use crate::dialog::{self, Answer, Prompt};
 use crate::errors::{Context as _, Result};
-use crate::{bail, charset, config, keyboard, Opts, CLASS};
+use crate::{charset, config, keyboard, Opts, CLASS};
 
 // A collection of the atoms we will need.
 atom_manager! {
@@ -287,17 +287,7 @@ pub async fn run(
         monitor_width(monitors, screen),
         opts.debug,
     )?;
-    let (window_width, window_height) = dialog.window_size(&backbuffer.cr);
-    debug!("window width: {window_width}, height: {window_height}");
-    if window_width == 0 || window_height == 0 {
-        bail!("the dialog would have no size: the scale, a spacing or a width might not be valid");
-    }
-    if window_width > backbuffer::MAX_SIZE || window_height > backbuffer::MAX_SIZE {
-        bail!(
-            "the dialog would be larger than {0}x{0} pixels: the label might be too long",
-            backbuffer::MAX_SIZE
-        );
-    }
+    let (window_width, window_height) = dialog.checked_window_size(&backbuffer.cr)?;
 
     let colormap = if visual_type.visual_id == screen.root_visual {
         None

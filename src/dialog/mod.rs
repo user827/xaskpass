@@ -28,6 +28,9 @@ pub mod layout;
 /// always be counted.
 const MAX_INPUT_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
+/// The largest width and height of a surface cairo draws to.
+pub const MAX_SIZE: u16 = 32767;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Nothing,
@@ -1202,6 +1205,24 @@ impl Dialog {
             .user_to_device_distance(self.width, self.height)
             .expect("cairo user_to_device_distance");
         (size.0.round() as u16, size.1.round() as u16)
+    }
+
+    /// The size of the window, or an error when a window cannot have it.
+    pub fn checked_window_size(&self, cr: &cairo::Context) -> Result<(u16, u16)> {
+        let (width, height) = self.window_size(cr);
+        debug!("window width: {width}, height: {height}");
+        if width == 0 || height == 0 {
+            bail!(
+                "the dialog would have no size: the scale, a spacing or a width might not be valid"
+            );
+        }
+        if width > MAX_SIZE || height > MAX_SIZE {
+            bail!(
+                "the dialog would be larger than {0}x{0} pixels: the label might be too long",
+                MAX_SIZE
+            );
+        }
+        Ok((width, height))
     }
 
     pub fn set_keyboard(&self, keyboard: &Keyboard) {

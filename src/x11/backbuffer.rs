@@ -10,11 +10,8 @@ use x11rb::protocol::xproto::PixmapWrapper;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::{Connection, XId};
-use crate::dialog::Dialog;
+use crate::dialog::{Dialog, MAX_SIZE};
 use crate::errors::{Context as _, Result, Unsupported};
-
-/// The largest width and height of a surface cairo draws to.
-pub const MAX_SIZE: u16 = 32767;
 
 #[derive(Eq, PartialEq, Debug, Clone, Copy)]
 enum State {
