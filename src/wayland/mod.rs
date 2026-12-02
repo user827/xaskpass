@@ -136,6 +136,24 @@ struct Output {
     height: i32,
     /// It is turned on its side, so the picture is as wide as the mode is high.
     rotated: bool,
+    /// How many of its pixels a unit of a surface is on it.
+    scale: i32,
+}
+
+impl Output {
+    /// The width of the picture in pixels, or in the units of a surface with `in_units`.
+    fn width(&self, in_units: bool) -> i32 {
+        let width = if self.rotated {
+            self.height
+        } else {
+            self.width
+        };
+        if in_units {
+            width / self.scale.max(1)
+        } else {
+            width
+        }
+    }
 }
 
 /// Where the events of the compositor go when they are read. The ones the dialog has to do
@@ -164,21 +182,18 @@ impl Events {
         self.queue.push_back(event);
     }
 
-    /// The width of the narrowest monitor in pixels, as the dialog can show up on any of them.
-    fn monitor_width(&self) -> u16 {
+    /// The width of the narrowest monitor, as the dialog can show up on any of them. It is in
+    /// pixels when the dialog is painted in the scale of the compositor. With `in_units` the
+    /// scale is not known, a pixel of the dialog is a unit of the surface, and the width is in
+    /// them.
+    fn monitor_width(&self, in_units: bool) -> u16 {
         let width = self
             .outputs
             .iter()
-            .map(|output| {
-                if output.rotated {
-                    output.height
-                } else {
-                    output.width
-                }
-            })
+            .map(|output| output.width(in_units))
             .filter(|width| *width > 0)
             .min();
-        debug!("monitor width: {width:?}");
+        debug!("monitor width: {width:?}, in units: {in_units}");
         width.map_or(dialog::MAX_SIZE, |width| {
             u16::try_from(width).unwrap_or(dialog::MAX_SIZE)
         })
@@ -406,6 +421,7 @@ impl Dispatch<WlOutput, ()> for Events {
                 output.width = width;
                 output.height = height;
             }
+            wl_output::Event::Scale { factor } => output.scale = factor,
             _ => {}
         }
     }
@@ -1012,11 +1028,14 @@ fn outputs(globals: &GlobalList, qh: &QueueHandle<Events>) -> Vec<Output> {
         list.iter()
             .filter(|global| global.interface == "wl_output")
             .map(|global| Output {
-                // The mode has been there from the beginning.
-                proxy: globals.registry().bind(global.name, 1, qh, ()),
+                // The mode has been there from the beginning, the scale from the version 2 on.
+                proxy: globals
+                    .registry()
+                    .bind(global.name, global.version.min(2), qh, ()),
                 width: 0,
                 height: 0,
                 rotated: false,
+                scale: 1,
             })
             .collect()
     })
@@ -1113,33 +1132,34 @@ pub async fn run(
     surface.commit();
     let scale = if matches!(scaling, Scaling::None) {
         conn.flush()?;
-        SCALE_UNIT
+        None
     } else {
         // A compositor which knows where the window is going to be tells the scale already.
         // The dialog is laid out for it then, and not painted again when the scale comes.
         queue.roundtrip(&mut events)?;
-        events
-            .queue
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                Event::Scale(scale) => Some(*scale),
-                _ => None,
-            })
-            .unwrap_or(SCALE_UNIT)
+        events.queue.iter().rev().find_map(|event| match event {
+            Event::Scale(scale) => Some(*scale),
+            _ => None,
+        })
     };
 
     if config.grab_keyboard {
         debug!("the keyboard cannot be grabbed with Wayland: the other programs do not see the keys anyway");
     }
 
-    let mut backbuffer = Backbuffer::new(compositor.version() >= 4, scaling, scale)?;
+    let mut backbuffer = Backbuffer::new(
+        compositor.version() >= 4,
+        scaling,
+        scale.unwrap_or(SCALE_UNIT),
+    )?;
     let mut dialog = Dialog::new(
         config.dialog,
         &backbuffer.cr,
         label.as_deref(),
         prompt,
-        events.monitor_width(),
+        // The dialog is not laid out again when the scale comes later: the label has to fit
+        // on the monitor with the size the dialog has now.
+        events.monitor_width(scale.is_none()),
         opts.debug,
     )?;
     dialog.checked_window_size(&backbuffer.cr)?;
