@@ -838,6 +838,9 @@ impl Button {
             }
             cr.set_line_width(self.config.border_width);
             cr.stroke().unwrap();
+        } else {
+            // The label must not get the path of the button: the clipboard clips with its own.
+            cr.new_path();
         }
 
         if self.pressed && self.hover {
