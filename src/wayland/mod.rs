@@ -71,6 +71,9 @@ enum Event {
         serial: u32,
         width: i32,
         height: i32,
+        /// Something draws a frame around the window, or it has edges which a frame of its
+        /// own does not belong to.
+        framed: bool,
     },
     Close,
     FrameDone(WlCallback),
@@ -143,6 +146,11 @@ struct Events {
     /// The size the compositor last gave for the window. It holds from the next configure of
     /// the surface on.
     toplevel_size: (i32, i32),
+    /// The window fills the monitor or a side of it. This too holds from the next configure
+    /// of the surface on.
+    toplevel_fills: bool,
+    /// The compositor draws the title bar and the borders of the window.
+    decorated: bool,
     outputs: Vec<Output>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
@@ -296,6 +304,7 @@ impl Dispatch<XdgSurface, ()> for Events {
                 serial,
                 width,
                 height,
+                framed: events.decorated || events.toplevel_fills,
             });
         }
     }
@@ -311,8 +320,13 @@ impl Dispatch<XdgToplevel, ()> for Events {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            xdg_toplevel::Event::Configure { width, height, .. } => {
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
                 events.toplevel_size = (width, height);
+                events.toplevel_fills = fills(&states);
             }
             xdg_toplevel::Event::Close => events.push(Event::Close),
             _ => {}
@@ -320,9 +334,31 @@ impl Dispatch<XdgToplevel, ()> for Events {
     }
 }
 
+/// Tells if a window in these states fills the monitor or a side of it. It then has edges
+/// where rounded corners would only show what is behind the window.
+fn fills(states: &[u8]) -> bool {
+    use xdg_toplevel::State;
+    states
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter_map(|state| State::try_from(u32::from_ne_bytes(*state)).ok())
+        .any(|state| {
+            matches!(
+                state,
+                State::Maximized
+                    | State::Fullscreen
+                    | State::TiledLeft
+                    | State::TiledRight
+                    | State::TiledTop
+                    | State::TiledBottom
+            )
+        })
+}
+
 impl Dispatch<ZxdgToplevelDecorationV1, ()> for Events {
     fn event(
-        _: &mut Self,
+        events: &mut Self,
         _: &ZxdgToplevelDecorationV1,
         event: zxdg_toplevel_decoration_v1::Event,
         (): &(),
@@ -331,6 +367,8 @@ impl Dispatch<ZxdgToplevelDecorationV1, ()> for Events {
     ) {
         if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
             debug!("decoration mode: {mode:?}");
+            // The configure of the surface which follows tells the dialog.
+            events.decorated = mode == WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         }
     }
 }
@@ -667,8 +705,10 @@ impl Context {
                 serial,
                 width,
                 height,
+                framed,
             } => {
                 trace!("configure w: {width}, h: {height}");
+                dialog.set_framed(framed);
                 if !self.first_configure_received {
                     debug!(
                         "time until first configure {}ms",
@@ -981,14 +1021,17 @@ fn outputs(globals: &GlobalList, qh: &QueueHandle<Events>) -> Vec<Output> {
     })
 }
 
-/// Asks the compositor to draw the title bar and the borders of the window: we draw none.
-fn decorate(globals: &GlobalList, qh: &QueueHandle<Events>, toplevel: &XdgToplevel) {
+/// Asks the compositor to draw the title bar and the borders of the window: we draw no title
+/// bar. Tells if the compositor can do it. What it does is told when the window is configured.
+fn decorate(globals: &GlobalList, qh: &QueueHandle<Events>, toplevel: &XdgToplevel) -> bool {
     if let Ok(manager) = globals.bind::<ZxdgDecorationManagerV1, _, _>(qh, 1..=1, ()) {
         manager
             .get_toplevel_decoration(toplevel, qh, ())
             .set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        true
     } else {
         debug!("the compositor does not decorate windows");
+        false
     }
 }
 
@@ -1062,7 +1105,7 @@ pub async fn run(
         &crate::hostname(),
     ));
     toplevel.set_app_id(opts.name);
-    decorate(&globals, &qh, &toplevel);
+    events.decorated = decorate(&globals, &qh, &toplevel);
     let scaling = scaling(&globals, &qh, &compositor, &surface);
     events.buffer_scale = matches!(scaling, Scaling::Buffer);
     // The compositor answers this with the size of the window.
@@ -1099,6 +1142,9 @@ pub async fn run(
         opts.debug,
     )?;
     dialog.checked_window_size(&backbuffer.cr)?;
+    // Without a frame from the compositor the dialog paints its own. A compositor which was
+    // only asked for one is taken to draw it until it tells otherwise.
+    dialog.set_framed(events.decorated);
 
     debug!("dialog init");
     backbuffer.init(&mut dialog)?;
@@ -1131,4 +1177,31 @@ pub async fn run(
     debug!("init took {}ms", startup_time.elapsed().as_millis());
 
     context.run_events(queue, events, dialog).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_which_fill() {
+        let states = |states: &[xdg_toplevel::State]| -> Vec<u8> {
+            states
+                .iter()
+                .flat_map(|state| u32::from(*state).to_ne_bytes())
+                .collect()
+        };
+        assert!(!fills(&[]));
+        assert!(!fills(&states(&[
+            xdg_toplevel::State::Activated,
+            xdg_toplevel::State::Resizing
+        ])));
+        assert!(fills(&states(&[
+            xdg_toplevel::State::Activated,
+            xdg_toplevel::State::Maximized
+        ])));
+        assert!(fills(&states(&[xdg_toplevel::State::TiledLeft])));
+        // A state which is not known yet.
+        assert!(!fills(&1000_u32.to_ne_bytes()));
+    }
 }

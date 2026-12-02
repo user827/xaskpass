@@ -29,6 +29,12 @@ font_file = 'none'
 direction = 'none'
 foreground = '#5c616c'
 background = '#f5f6f7ee'
+# The window gets rounded corners and a border when nothing else draws a frame
+# around it. That is so with a Wayland compositor which leaves the frames to
+# the programs, like GNOME. Set both to 0 for a plain rectangle.
+radius = 10.0
+border_width = 1.0
+border_color = '#00000040'
 # affected by label text direction
 alignment = 'Left'
 # the default label when none is given as an argument

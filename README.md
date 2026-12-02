@@ -74,7 +74,8 @@ Wayland does not let a program do everything X11 does:
 * The keyboard cannot be grabbed and the window cannot be kept above the
   others. The other programs do not see the keys in any case.
 * The window has a title bar only when the compositor draws one. GNOME, for
-  example, does not.
+  example, does not. The dialog then has rounded corners and a border of its
+  own, which `dialog.radius` and `dialog.border_width` set.
 * The cursor changes over the passphrase only with a compositor which has the
   cursor shape protocol.
 

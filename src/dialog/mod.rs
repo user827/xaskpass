@@ -940,6 +940,14 @@ pub struct Dialog {
     dirty: bool,
     pango_context: pango::Context,
     config_direction: Option<pango::Direction>,
+    /// The frame which is painted when nothing else draws one around the window.
+    radius: f64,
+    border_width: f64,
+    border: Pattern,
+    /// Something else draws the frame of the window.
+    framed: bool,
+    /// The size of what is painted on in pixels, when it is not the size of the dialog.
+    surface_size: Option<(u16, u16)>,
 }
 
 impl Dialog {
@@ -1135,6 +1143,11 @@ impl Dialog {
             dirty: false,
             pango_context: components.pango_context,
             config_direction: config.direction.map(std::convert::Into::into),
+            radius: config.radius.max(0.0),
+            border_width: config.border_width.max(0.0),
+            border: config.border_color.into(),
+            framed: true,
+            surface_size: None,
         })
     }
 
@@ -1185,6 +1198,17 @@ impl Dialog {
             let mut background = self.background_original;
             background.alpha = u8::MAX;
             self.background = background.into();
+        }
+    }
+
+    /// Tells if something else draws a frame around the window. Without one the dialog paints
+    /// its own border and rounds its corners.
+    #[cfg_attr(not(feature = "wayland"), allow(dead_code))]
+    pub fn set_framed(&mut self, framed: bool) {
+        if self.framed != framed {
+            debug!("set_framed: {framed}");
+            self.framed = framed;
+            self.dirty |= self.radius > 0.0 || self.border_width > 0.0;
         }
     }
 
@@ -1269,13 +1293,53 @@ impl Dialog {
         }
     }
 
-    pub fn init(&self, cr: &cairo::Context) {
-        debug!("dialog init");
+    /// Paints the background on everything, with the frame when the window has no other.
+    fn paint_background(&self, cr: &cairo::Context) {
         // TODO can I preserve antialiasing without clearing the image first?
         cr.set_operator(cairo::Operator::Source);
-        cr.set_source(&self.background).unwrap();
+        if self.framed || (self.radius <= 0.0 && self.border_width <= 0.0) {
+            cr.set_source(&self.background).unwrap();
+            cr.paint().unwrap();
+            cr.set_operator(cairo::Operator::Over);
+            return;
+        }
+        // Nothing is outside the corners.
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.0);
         cr.paint().unwrap();
+        // The frame is around everything which is painted on, and the dialog can be in the
+        // middle of something larger.
+        let (surface_width, surface_height) =
+            self.surface_size.unwrap_or_else(|| self.window_size(cr));
+        let (x, y) = cr.device_to_user(0.0, 0.0).expect("cairo device_to_user");
+        let (width, height) = cr
+            .device_to_user_distance(f64::from(surface_width), f64::from(surface_height))
+            .expect("cairo device_to_user_distance");
+        // The border is inside the edge, and half of a stroke is on each side of its path.
+        let inset = self.border_width / 2.0;
+        Button::rounded_rectangle(
+            cr,
+            (self.radius - inset).max(0.0),
+            (self.radius - inset).max(0.0),
+            x + inset,
+            y + inset,
+            width - self.border_width,
+            height - self.border_width,
+        );
+        cr.set_source(&self.background).unwrap();
+        cr.fill_preserve().unwrap();
         cr.set_operator(cairo::Operator::Over);
+        if self.border_width > 0.0 {
+            cr.set_source(&self.border).unwrap();
+            cr.set_line_width(self.border_width);
+            cr.stroke().unwrap();
+        } else {
+            cr.new_path();
+        }
+    }
+
+    pub fn init(&self, cr: &cairo::Context) {
+        debug!("dialog init");
+        self.paint_background(cr);
         debug!("dialog first paint");
         self.paint(cr);
         debug!("dialog first paint completed");
@@ -1367,21 +1431,21 @@ impl Dialog {
     }
 
     pub fn resize(&mut self, cr: &cairo::Context, width: u16, height: u16, surface_cleared: bool) {
-        cr.set_operator(cairo::Operator::Source);
-        cr.set_source(&self.background).unwrap();
-
+        self.surface_size = Some((width, height));
         // TODO put to clear()
         if surface_cleared {
             // clear the whole buffer
-            cr.paint().unwrap();
+            self.paint_background(cr);
         } else {
             // use the translation matrix for the previous window size to clear the previously used
             // area
             // TODO
+            cr.set_operator(cairo::Operator::Source);
+            cr.set_source(&self.background).unwrap();
             cr.rectangle(-1.0, -1.0, self.width + 2.0, self.height + 2.0);
             cr.fill().unwrap();
+            cr.set_operator(cairo::Operator::Over);
         }
-        cr.set_operator(cairo::Operator::Over);
 
         let mut m = cr.matrix();
 

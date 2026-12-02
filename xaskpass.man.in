@@ -71,8 +71,9 @@ grabbed only for a passphrase.
 WAYLAND_DISPLAY
 The Wayland compositor to show the dialog with. It is used unless the setting \fIwindow_system\fR
 is \fIX11\fR. With Wayland the keyboard cannot be grabbed and the window cannot be kept above the
-others, and the window has a title bar only if the compositor draws one. The dialog is painted in
-the scale of the compositor.
+others, and the window has a title bar only if the compositor draws one. Without a frame from the
+compositor the dialog has rounded corners and a border of its own. The dialog is painted in the
+scale of the compositor.
 .TP
 DISPLAY
 The X server to show the dialog with. It is used when there is no Wayland compositor, when the
