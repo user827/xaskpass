@@ -1319,7 +1319,7 @@ impl Strings {
 
         cr.save().unwrap();
         cr.translate(
-            self.blink_spacing + self.horizontal_spacing + self.border_width,
+            self.text_offset() + self.horizontal_spacing + self.border_width,
             self.vertical_spacing + self.border_width,
         );
         cr.set_source(&self.foreground).unwrap();
@@ -1421,7 +1421,7 @@ impl Strings {
                 min(
                     max(
                         ((x - self.x
-                            - self.blink_spacing
+                            - self.text_offset()
                             - self.horizontal_spacing
                             - self.border_width)
                             * f64::from(pango::SCALE)) as i32,
@@ -1469,6 +1469,36 @@ impl Strings {
         self.dirty = true;
     }
 
+    /// Where the cursor is with a text which shows no place for one, and how far the text
+    /// is moved to make room for it. The cursor is after the end of the text, like it is when
+    /// something has been typed into a text field. The room for it is after the text then.
+    /// Only a text which goes from right to left ends on its left and is moved.
+    fn end_cursor(&self) -> (i32, f64) {
+        /// How far from the text the cursor is. A character can be as wide as the place it
+        /// has, and the cursor would be a part of it.
+        const GAP: i32 = 2 * pango::SCALE;
+
+        let text = self.layout.text();
+        let end = i32::try_from(text.len()).unwrap_or(i32::MAX);
+        let x = self.layout.cursor_pos(end).0.x();
+        if text.is_empty() {
+            (x, 0.0)
+        } else if x <= self.layout.extents().1.x() {
+            (x - GAP, self.blink_spacing)
+        } else {
+            (x + GAP, 0.0)
+        }
+    }
+
+    /// How far the text is from the start of the room it has.
+    fn text_offset(&self) -> f64 {
+        if self.show_plain || self.content.use_cursor() {
+            0.0
+        } else {
+            self.end_cursor().1
+        }
+    }
+
     /// Paints the cursor when it is shown.
     fn blink(&self, cr: &cairo::Context) {
         if self.cursor_shown() {
@@ -1476,15 +1506,17 @@ impl Strings {
                 let pos = self.layout.cursor_pos(self.cursor_bytes(self.cursor));
                 (pos.0.x(), pos.1.x())
             } else {
-                (0, 0)
+                let end = self.end_cursor().0;
+                (end, end)
             };
+            let text_offset = self.text_offset();
             self.base.blink(
                 cr,
                 self.height - 2.0 * self.vertical_spacing - 2.0 * self.border_width,
                 self.border_width
                     + self.horizontal_spacing
                     + (f64::from(pos.0) / f64::from(pango::SCALE)).round()
-                    + self.blink_spacing,
+                    + text_offset,
                 self.vertical_spacing + self.border_width,
                 None,
                 true,
@@ -1498,7 +1530,7 @@ impl Strings {
                     self.border_width
                         + self.horizontal_spacing
                         + (f64::from(pos.1) / f64::from(pango::SCALE)).round()
-                        + self.blink_spacing,
+                        + text_offset,
                     self.vertical_spacing + self.border_width,
                     None,
                     false,
