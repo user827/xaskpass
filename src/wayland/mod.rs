@@ -33,8 +33,10 @@ use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1
 use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use zeroize::Zeroize as _;
 
 mod buffer;
+mod selection;
 
 use crate::backend::{Backend, Button};
 use crate::dialog::{self, Action, Answer, Dialog, Prompt};
@@ -42,6 +44,7 @@ use crate::errors::{Context as _, Result, Unsupported};
 use crate::keyboard::{Keyboard, Keycode};
 use crate::{bail, charset, config, Opts};
 use buffer::Backbuffer;
+use selection::{Offer, Paste, Progress, Selection};
 
 /// How a held key types again when the compositor does not tell it: after this many
 /// milliseconds, this many times in a second.
@@ -105,6 +108,11 @@ enum Event {
     Button {
         button: u32,
         pressed: bool,
+    },
+    /// Another program has something else as the selection, or nothing with `None`.
+    Selection {
+        selection: Selection,
+        offer: Option<Offer>,
     },
 }
 
@@ -484,6 +492,11 @@ struct Context {
     pointer_serial: u32,
     /// Where the pointer is over the dialog, in the coordinates of the dialog.
     pointer: Option<(f64, f64)>,
+    /// What can be pasted. The compositor tells these when the window has the keyboard.
+    clipboard: Option<Offer>,
+    primary: Option<Offer>,
+    /// The selection which is being pasted.
+    paste: Option<Paste>,
     startup_time: Instant,
     first_configure_received: bool,
 }
@@ -560,6 +573,33 @@ impl Context {
             .cr
             .device_to_user(x, y)
             .expect("cairo device_to_user")
+    }
+
+    /// Asks for the selection. It gets pasted to the dialog when its owner has written it.
+    fn paste(&mut self, selection: Selection) -> Result<()> {
+        if let Some(paste) = &self.paste {
+            // The owner of the selection might never write it. That must not disable pasting
+            // for good.
+            if paste.started.elapsed() < selection::TIMEOUT {
+                warn!("a paste is already in progress");
+                return Ok(());
+            }
+            warn!("the previous paste timed out");
+            self.paste = None;
+        }
+        let offer = match selection {
+            Selection::Clipboard => &self.clipboard,
+            Selection::Primary => &self.primary,
+        };
+        let Some(offer) = offer else {
+            debug!("there is nothing to paste");
+            return Ok(());
+        };
+        self.paste = Paste::new(offer)?;
+        if self.paste.is_none() {
+            warn!("the selection is not text");
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -694,6 +734,13 @@ impl Context {
                     _ => unreachable!(),
                 }
             }
+            Event::Selection { selection, offer } => {
+                trace!("{selection:?} selection: {}", offer.is_some());
+                match selection {
+                    Selection::Clipboard => self.clipboard = offer,
+                    Selection::Primary => self.primary = offer,
+                }
+            }
         }
         Ok(State::Continue)
     }
@@ -746,6 +793,7 @@ impl Context {
                 continue;
             };
             let repeat_at = self.repeat.as_ref().map(|repeat| repeat.at);
+            let paste = &mut self.paste;
             tokio::select! {
                 action = dialog.handle_events() => {
                     if matches!(action, Action::Cancel) {
@@ -775,6 +823,23 @@ impl Context {
                         // the key does not type all at once what it missed.
                         repeat.at = Instant::now() + interval;
                         state = self.key_pressed(&mut dialog, key)?;
+                    }
+                }
+                progress = async { paste.as_mut().expect("a paste").read().await },
+                    if paste.is_some() =>
+                {
+                    match progress? {
+                        Progress::More => {}
+                        Progress::Done => {
+                            if let Some(mut text) = self.paste.take().and_then(Paste::into_text) {
+                                dialog.paste(&text);
+                                text.zeroize();
+                            }
+                        }
+                        Progress::TooLong => {
+                            warn!("the selection is too long to be a passphrase");
+                            self.paste = None;
+                        }
                     }
                 }
             }
@@ -807,13 +872,13 @@ impl Backend for Context {
     }
 
     fn paste_primary(&mut self) -> Result<()> {
-        debug!("the primary selection cannot be pasted");
-        Ok(())
+        trace!("primary selection");
+        self.paste(Selection::Primary)
     }
 
     fn paste_clipboard(&mut self) -> Result<()> {
-        debug!("the clipboard cannot be pasted");
-        Ok(())
+        trace!("clipboard");
+        self.paste(Selection::Clipboard)
     }
 }
 
@@ -884,6 +949,10 @@ pub async fn run(
             });
         }
     });
+    // Only a passphrase can be pasted.
+    if let (Some(seat), Prompt::Entry) = (&seat, prompt) {
+        selection::listen(&globals, &qh, seat);
+    }
     // The modes of the monitors are needed when the dialog gets laid out, and what the seat
     // has has to be asked for before the window so that the keymap comes before the first
     // picture is asked for.
@@ -953,6 +1022,9 @@ pub async fn run(
         cursor_shape_device: None,
         pointer_serial: 0,
         pointer: None,
+        clipboard: None,
+        primary: None,
+        paste: None,
         startup_time,
         first_configure_received: false,
     };
