@@ -9,9 +9,9 @@ use x11rb::protocol::xproto;
 use x11rb::protocol::xproto::PixmapWrapper;
 use x11rb::xcb_ffi::XCBConnection;
 
+use super::{Connection, XId};
 use crate::dialog::Dialog;
 use crate::errors::{Context as _, Result, Unsupported};
-use crate::{Connection, XId};
 
 /// The largest width and height of a surface cairo draws to.
 pub const MAX_SIZE: u16 = 32767;
@@ -259,7 +259,7 @@ impl Drop for Backbuffer<'_> {
 
 #[derive(Debug)]
 pub struct XcbSurface<'a> {
-    conn: &'a crate::Connection,
+    conn: &'a super::Connection,
     pixmap: PixmapWrapper<&'a Connection>,
     surface: cairo::XCBSurface,
     width: u16,

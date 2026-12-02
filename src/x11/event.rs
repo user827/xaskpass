@@ -10,12 +10,12 @@ use x11rb::protocol::xproto::{self, ConnectionExt as _, CursorWrapper, WindowWra
 use x11rb::protocol::Event;
 use zeroize::Zeroize;
 
-use crate::backbuffer::Backbuffer;
+use super::backbuffer::Backbuffer;
+use super::Connection;
 use crate::backend::{Backend, Button};
 use crate::dialog::{Action, Answer, Dialog};
 use crate::errors::{Error, Result, Unsupported};
 use crate::keyboard::{self, Keyboard};
-use crate::Connection;
 
 /// How long the owner of a selection is waited for before another paste can be tried.
 const XSEL_TIMEOUT: Duration = Duration::from_secs(1);
@@ -39,7 +39,7 @@ pub struct Config<'a> {
     pub backbuffer: Backbuffer<'a>,
     pub window: WindowWrapper<&'a Connection>,
     pub keyboard: keyboard::x11::Keyboard<'a>,
-    pub atoms: crate::AtomCollection,
+    pub atoms: super::AtomCollection,
     pub width: u16,
     pub height: u16,
     pub grab_keyboard: bool,
