@@ -346,22 +346,8 @@ pub async fn run(
 
     let atoms = atoms.reply()?;
 
-    let hostname = std::env::var_os("HOSTNAME").unwrap_or_else(gethostname::gethostname);
-    let mut title = if let Some(t) = config.title {
-        t
-    } else {
-        let ppid = std::os::unix::process::parent_id();
-        let name = i32::try_from(ppid).ok().and_then(|pid| {
-            procfs::process::Process::new(pid)
-                .ok()
-                .and_then(|p| p.status().ok().map(|s| s.name))
-        });
-        format!("{}[{ppid}]", name.as_deref().unwrap_or(""))
-    };
-    if config.show_hostname {
-        title.push('@');
-        title.push_str(&hostname.to_string_lossy());
-    }
+    let hostname = crate::hostname();
+    let title = crate::window_title(config.title, config.show_hostname, &hostname);
     // A STRING is in ISO 8859-1. A title which has other characters is given in UTF-8 here too,
     // as the window managers which read these instead of the _NET ones know that type better
     // than they know compound text.

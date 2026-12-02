@@ -4,7 +4,7 @@
 #![allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 #![allow(clippy::option_if_let_else)]
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -31,6 +31,32 @@ use errors::{Context as _, Result};
 
 pub const CLASS: &str = "SshAskpass";
 pub const NAME: &str = crate_name!();
+
+/// The name of the host the dialog runs on.
+fn hostname() -> OsString {
+    std::env::var_os("HOSTNAME").unwrap_or_else(gethostname::gethostname)
+}
+
+/// The title of the window of the dialog. Without one in the configuration it tells who asks:
+/// the name and the id of the parent process.
+fn window_title(title: Option<String>, show_hostname: bool, hostname: &OsStr) -> String {
+    let mut title = if let Some(t) = title {
+        t
+    } else {
+        let ppid = std::os::unix::process::parent_id();
+        let name = i32::try_from(ppid).ok().and_then(|pid| {
+            procfs::process::Process::new(pid)
+                .ok()
+                .and_then(|p| p.status().ok().map(|s| s.name))
+        });
+        format!("{}[{ppid}]", name.as_deref().unwrap_or(""))
+    };
+    if show_hostname {
+        title.push('@');
+        title.push_str(&hostname.to_string_lossy());
+    }
+    title
+}
 
 #[derive(Parser)]
 #[command(
