@@ -8,9 +8,10 @@ use wayland_client::protocol::wl_callback::WlCallback;
 use wayland_client::protocol::wl_shm::{self, WlShm};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::QueueHandle;
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
 use super::Events;
-use crate::dialog::Dialog;
+use crate::dialog::{Dialog, MAX_SIZE};
 use crate::errors::{Context as _, Result};
 
 /// A compositor can keep the buffer it shows until it gets the next one, so one buffer is not
@@ -123,17 +124,57 @@ impl Drop for Buffer {
     }
 }
 
+/// The compositor tells its scale in parts of this.
+pub const SCALE_UNIT: u32 = 120;
+
+/// A larger scale than this is not followed.
+const MAX_SCALE: u32 = 16 * SCALE_UNIT;
+
+/// How the compositor gets to know the scale of the picture.
+pub enum Scaling {
+    /// It cannot: the picture has a pixel for every unit of the surface, and the compositor
+    /// scales it.
+    None,
+    /// A pixel of the surface is told to be a whole number of pixels of the picture.
+    Buffer,
+    /// The size of the surface is told, whatever the size of the picture is.
+    Viewport(WpViewport),
+}
+
+/// The size of the surface which has room for this many pixels with the scale.
+fn to_surface(pixels: u16, scale: u32) -> i32 {
+    i32::try_from((u32::from(pixels) * SCALE_UNIT).div_ceil(scale)).unwrap_or(i32::MAX)
+}
+
+/// How many pixels the picture of a surface of the size has with the scale. This is how the
+/// compositor counts it: a half is rounded up.
+fn to_pixels(size: i32, scale: u32) -> u16 {
+    let pixels = (u64::from(size.unsigned_abs()) * u64::from(scale) + u64::from(SCALE_UNIT / 2))
+        / u64::from(SCALE_UNIT);
+    // A window larger than what can be drawn to is only drawn in part.
+    u16::try_from(pixels).map_or(MAX_SIZE, |pixels| pixels.min(MAX_SIZE))
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Backbuffer {
     /// The dialog is painted here and not to the buffers: it paints only what has changed, and
     /// the compositor can have the buffer which has the last picture.
     surface: cairo::ImageSurface,
     pub(super) cr: cairo::Context,
+    /// The size of the picture in pixels.
     width: u16,
     height: u16,
     buffers: Vec<Buffer>,
-    /// The size the compositor asked the window to have.
-    resize_requested: Option<(u16, u16)>,
+    scaling: Scaling,
+    /// How many pixels of the picture a unit of the surface is, in parts of `SCALE_UNIT`.
+    scale: u32,
+    /// The scale has changed after the dialog was painted.
+    rescaled: bool,
+    /// The size the compositor gave for the window, in the units of the surface. With none
+    /// the window has the size of the dialog.
+    window: Option<(i32, i32)>,
+    /// The size of the surface which shows the picture.
+    surface_size: (i32, i32),
     /// The window has a size and can be shown.
     configured: bool,
     /// The compositor does not have the picture which is on the surface.
@@ -147,22 +188,29 @@ pub struct Backbuffer {
 }
 
 impl Backbuffer {
-    /// `damage_buffer` tells if the compositor knows `wl_surface.damage_buffer`.
-    pub fn new(damage_buffer: bool) -> Result<Self> {
+    /// `damage_buffer` tells if the compositor knows `wl_surface.damage_buffer`. `scale` is
+    /// what the compositor is known to want, in parts of `SCALE_UNIT`.
+    pub fn new(damage_buffer: bool, scaling: Scaling, scale: u32) -> Result<Self> {
         let (surface, cr) = Self::surface(1, 1)?;
-        Ok(Self {
+        let mut me = Self {
             surface,
             cr,
             width: 1,
             height: 1,
             buffers: Vec::with_capacity(MAX_BUFFERS),
-            resize_requested: None,
+            scaling,
+            scale: SCALE_UNIT,
+            rescaled: false,
+            window: None,
+            surface_size: (1, 1),
             configured: false,
             dirty: false,
             forced: false,
             frame: None,
             damage_buffer,
-        })
+        };
+        me.set_scale(scale);
+        Ok(me)
     }
 
     fn surface(width: u16, height: u16) -> Result<(cairo::ImageSurface, cairo::Context)> {
@@ -185,21 +233,89 @@ impl Backbuffer {
         Ok(())
     }
 
-    /// Paints the dialog for the first time, in the size it has by itself.
-    pub fn init(&mut self, dialog: &mut Dialog) -> Result<()> {
-        trace!("init");
+    /// How many pixels of the picture a unit of the surface is.
+    pub fn scale(&self) -> f64 {
+        f64::from(self.scale) / f64::from(SCALE_UNIT)
+    }
+
+    /// Takes the scale the compositor wants into use. The dialog gets painted with it the next
+    /// time. Tells if the scale changed.
+    pub fn set_scale(&mut self, scale: u32) -> bool {
+        let scale = match self.scaling {
+            Scaling::None => return false,
+            // Only a whole number can be told. A picture which is too large gets scaled down.
+            Scaling::Buffer => scale.min(MAX_SCALE).next_multiple_of(SCALE_UNIT),
+            Scaling::Viewport(..) => scale,
+        };
+        if scale == self.scale {
+            return false;
+        }
+        if !(1..=MAX_SCALE).contains(&scale) {
+            debug!("not a scale: {scale}");
+            return false;
+        }
+        debug!("scale {}", f64::from(scale) / f64::from(SCALE_UNIT));
+        // The scale of the configuration stays. The place of the dialog on the surface is set
+        // when it is painted.
+        let ratio = f64::from(scale) / f64::from(self.scale);
+        let matrix = self.cr.matrix();
+        self.cr.set_matrix(cairo::Matrix::new(
+            matrix.xx() * ratio,
+            matrix.yx() * ratio,
+            matrix.xy() * ratio,
+            matrix.yy() * ratio,
+            0.0,
+            0.0,
+        ));
+        self.scale = scale;
+        self.rescaled = true;
+        self.dirty = true;
+        true
+    }
+
+    /// The size of the surface which the dialog fits in.
+    pub fn dialog_size(&self, dialog: &Dialog) -> (i32, i32) {
         let (width, height) = dialog.window_size(&self.cr);
-        self.set_size(width, height)?;
-        dialog.cairo_context_changed(&self.cr);
-        dialog.init(&self.cr);
+        (
+            to_surface(width, self.scale),
+            to_surface(height, self.scale),
+        )
+    }
+
+    /// Paints the whole dialog if the picture it has is not of the size or of the scale the
+    /// window has now.
+    fn layout(&mut self, dialog: &mut Dialog) -> Result<()> {
+        let size = self.window.unwrap_or_else(|| self.dialog_size(dialog));
+        let (width, height) = (to_pixels(size.0, self.scale), to_pixels(size.1, self.scale));
+        self.surface_size = size;
+        if (width, height) == (self.width, self.height) && !self.rescaled {
+            return Ok(());
+        }
+        debug!(
+            "painting {width}x{height} pixels for a surface of {}x{}",
+            size.0, size.1
+        );
+        if (width, height) != (self.width, self.height) {
+            self.set_size(width, height)?;
+        }
+        dialog.resize(&self.cr, width, height, true);
         dialog.set_painted();
+        self.rescaled = false;
         self.dirty = true;
         Ok(())
     }
 
-    /// The compositor told the size of the window. It waits for a picture of that size.
-    pub fn configure(&mut self, width: u16, height: u16) {
-        self.resize_requested = Some((width, height));
+    /// Paints the dialog for the first time, in the size it has by itself.
+    pub fn init(&mut self, dialog: &mut Dialog) -> Result<()> {
+        trace!("init");
+        self.rescaled = true;
+        self.layout(dialog)
+    }
+
+    /// The compositor told the size of the window, or with `None` left it to us. It waits for
+    /// a picture of that size.
+    pub fn configure(&mut self, window: Option<(i32, i32)>) {
+        self.window = window;
         self.configured = true;
         self.dirty = true;
         self.forced = true;
@@ -219,22 +335,12 @@ impl Backbuffer {
             trace!("not configured");
             return Ok(());
         }
-        match self.resize_requested.take() {
-            Some((width, height)) if (width, height) != (self.width, self.height) => {
-                debug!("resizing to {width}x{height}");
-                self.set_size(width, height)?;
-                dialog.resize(&self.cr, width, height, true);
-                dialog.set_painted();
-                self.dirty = true;
-            }
-            _ => {
-                if dialog.dirty() {
-                    trace!("repaint");
-                    dialog.repaint(&self.cr);
-                    dialog.set_painted();
-                    self.dirty = true;
-                }
-            }
+        self.layout(dialog)?;
+        if dialog.dirty() {
+            trace!("repaint");
+            dialog.repaint(&self.cr);
+            dialog.set_painted();
+            self.dirty = true;
         }
         if !self.dirty {
             return Ok(());
@@ -300,6 +406,15 @@ impl Backbuffer {
             // its scale is.
             wl_surface.damage(0, 0, i32::MAX, i32::MAX);
         }
+        match &self.scaling {
+            Scaling::None => {}
+            Scaling::Buffer => {
+                wl_surface.set_buffer_scale(i32::try_from(self.scale / SCALE_UNIT).unwrap_or(1));
+            }
+            Scaling::Viewport(viewport) => {
+                viewport.set_destination(self.surface_size.0, self.surface_size.1);
+            }
+        }
         self.frame = Some(wl_surface.frame(qh, ()));
         wl_surface.commit();
         buffer.busy = true;
@@ -328,6 +443,36 @@ impl Backbuffer {
             .find(|buffer| buffer.proxy == *released)
         {
             buffer.busy = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixels_of_surface() {
+        assert_eq!(to_pixels(247, SCALE_UNIT), 247);
+        assert_eq!(to_pixels(247, 2 * SCALE_UNIT), 494);
+        // 1.5: a half is rounded up.
+        assert_eq!(to_pixels(247, 180), 371);
+        assert_eq!(to_pixels(248, 180), 372);
+        // 1.25
+        assert_eq!(to_pixels(252, 150), 315);
+        assert_eq!(to_pixels(i32::MAX, 2 * SCALE_UNIT), MAX_SIZE);
+    }
+
+    #[test]
+    fn surface_has_room_for_pixels() {
+        assert_eq!(to_surface(247, SCALE_UNIT), 247);
+        assert_eq!(to_surface(494, 2 * SCALE_UNIT), 247);
+        assert_eq!(to_surface(493, 2 * SCALE_UNIT), 247);
+        for scale in [SCALE_UNIT, 150, 160, 180, 200, 2 * SCALE_UNIT, 300] {
+            for pixels in 1..2000 {
+                let surface = to_surface(pixels, scale);
+                assert!(to_pixels(surface, scale) >= pixels, "{pixels} with {scale}");
+            }
         }
     }
 }

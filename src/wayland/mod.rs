@@ -20,12 +20,18 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_shm::WlShm;
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
-use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
     Shape, WpCursorShapeDeviceV1,
 };
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
+    self, WpFractionalScaleV1,
+};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::{
     self, ZxdgToplevelDecorationV1,
@@ -43,7 +49,7 @@ use crate::dialog::{self, Action, Answer, Dialog, Prompt};
 use crate::errors::{Context as _, Result, Unsupported};
 use crate::keyboard::{Keyboard, Keycode};
 use crate::{bail, charset, config, Opts};
-use buffer::Backbuffer;
+use buffer::{Backbuffer, Scaling, SCALE_UNIT};
 use selection::{Offer, Paste, Progress, Selection};
 
 /// How a held key types again when the compositor does not tell it: after this many
@@ -109,6 +115,9 @@ enum Event {
         button: u32,
         pressed: bool,
     },
+    /// How many pixels the compositor wants for a unit of the surface, in parts of
+    /// `SCALE_UNIT`.
+    Scale(u32),
     /// Another program has something else as the selection, or nothing with `None`.
     Selection {
         selection: Selection,
@@ -137,6 +146,9 @@ struct Events {
     outputs: Vec<Output>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
+    /// The scale is the whole number the compositor tells for the surface. Otherwise it is
+    /// told more exactly some other way, or not at all.
+    buffer_scale: bool,
 }
 
 impl Events {
@@ -185,8 +197,42 @@ delegate_noop!(Events: WpCursorShapeManagerV1);
 delegate_noop!(Events: WpCursorShapeDeviceV1);
 // The formats of the pixels: the one we use is always there.
 delegate_noop!(Events: ignore WlShm);
-// The monitors the window is on.
-delegate_noop!(Events: ignore WlSurface);
+delegate_noop!(Events: WpViewporter);
+delegate_noop!(Events: WpViewport);
+delegate_noop!(Events: WpFractionalScaleManagerV1);
+
+impl Dispatch<WlSurface, ()> for Events {
+    fn event(
+        events: &mut Self,
+        _: &WlSurface,
+        event: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // The rest tells the monitors the window is on.
+        if let wl_surface::Event::PreferredBufferScale { factor } = event {
+            if let (true, Ok(factor)) = (events.buffer_scale, u32::try_from(factor)) {
+                events.push(Event::Scale(factor * SCALE_UNIT));
+            }
+        }
+    }
+}
+
+impl Dispatch<WpFractionalScaleV1, ()> for Events {
+    fn event(
+        events: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            events.push(Event::Scale(scale));
+        }
+    }
+}
 
 impl Dispatch<WlBuffer, ()> for Events {
     fn event(
@@ -473,10 +519,11 @@ struct Context {
     qh: QueueHandle<Events>,
     surface: WlSurface,
     xdg_surface: XdgSurface,
+    toplevel: XdgToplevel,
     shm: WlShm,
     backbuffer: Backbuffer,
-    /// The size the dialog has by itself, in pixels.
-    size: (u16, u16),
+    /// The user can change the size of the window.
+    resizable: bool,
     /// There is none before the compositor has given the keymap.
     keyboard: Option<Keyboard>,
     repeat: Option<Repeat>,
@@ -569,10 +616,21 @@ impl Context {
 
     /// The place in the coordinates of the dialog, given in the ones of the surface.
     fn to_dialog(&self, x: f64, y: f64) -> (f64, f64) {
+        let scale = self.backbuffer.scale();
         self.backbuffer
             .cr
-            .device_to_user(x, y)
+            .device_to_user(x * scale, y * scale)
             .expect("cairo device_to_user")
+    }
+
+    /// Tells the compositor the size the dialog has by itself. It holds from the next picture
+    /// on.
+    fn set_size_limits(&self, dialog: &Dialog) {
+        let (width, height) = self.backbuffer.dialog_size(dialog);
+        self.toplevel.set_min_size(width, height);
+        if !self.resizable {
+            self.toplevel.set_max_size(width, height);
+        }
     }
 
     /// Asks for the selection. It gets pasted to the dialog when its owner has written it.
@@ -619,16 +677,8 @@ impl Context {
                     self.first_configure_received = true;
                 }
                 self.xdg_surface.ack_configure(serial);
-                // A window larger than what can be drawn to is only drawn in part.
-                let limit = |size: i32| {
-                    u16::try_from(size).map_or(dialog::MAX_SIZE, |size| size.min(dialog::MAX_SIZE))
-                };
-                let (width, height) = if width > 0 && height > 0 {
-                    (limit(width), limit(height))
-                } else {
-                    self.size
-                };
-                self.backbuffer.configure(width, height);
+                self.backbuffer
+                    .configure((width > 0 && height > 0).then_some((width, height)));
             }
             Event::Close => {
                 debug!("close requested");
@@ -732,6 +782,12 @@ impl Context {
                     Action::Cancel => return Ok(State::Cancelled),
                     Action::Nothing => {}
                     _ => unreachable!(),
+                }
+            }
+            Event::Scale(scale) => {
+                if self.backbuffer.set_scale(scale) {
+                    // In the units of the surface the dialog can be a bit of another size now.
+                    self.set_size_limits(dialog);
                 }
             }
             Event::Selection { selection, offer } => {
@@ -909,6 +965,57 @@ where
     })
 }
 
+/// The monitors of the compositor. It tells their modes later.
+fn outputs(globals: &GlobalList, qh: &QueueHandle<Events>) -> Vec<Output> {
+    globals.contents().with_list(|list| {
+        list.iter()
+            .filter(|global| global.interface == "wl_output")
+            .map(|global| Output {
+                // The mode has been there from the beginning.
+                proxy: globals.registry().bind(global.name, 1, qh, ()),
+                width: 0,
+                height: 0,
+                rotated: false,
+            })
+            .collect()
+    })
+}
+
+/// Asks the compositor to draw the title bar and the borders of the window: we draw none.
+fn decorate(globals: &GlobalList, qh: &QueueHandle<Events>, toplevel: &XdgToplevel) {
+    if let Ok(manager) = globals.bind::<ZxdgDecorationManagerV1, _, _>(qh, 1..=1, ()) {
+        manager
+            .get_toplevel_decoration(toplevel, qh, ())
+            .set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+    } else {
+        debug!("the compositor does not decorate windows");
+    }
+}
+
+/// Asks the compositor to tell the scale it wants for the surface, in the best way it has.
+fn scaling(
+    globals: &GlobalList,
+    qh: &QueueHandle<Events>,
+    compositor: &WlCompositor,
+    surface: &WlSurface,
+) -> Scaling {
+    match (
+        globals.bind::<WpFractionalScaleManagerV1, _, _>(qh, 1..=1, ()),
+        globals.bind::<WpViewporter, _, _>(qh, 1..=1, ()),
+    ) {
+        (Ok(fractional_scale_manager), Ok(viewporter)) => {
+            fractional_scale_manager.get_fractional_scale(surface, qh, ());
+            Scaling::Viewport(viewporter.get_viewport(surface, qh, ()))
+        }
+        // The scale of a surface is told from the version 6 on.
+        _ if compositor.version() >= 6 => Scaling::Buffer,
+        _ => {
+            debug!("the compositor does not tell its scale");
+            Scaling::None
+        }
+    }
+}
+
 pub async fn run(
     conn: Connection,
     config: config::Config,
@@ -924,7 +1031,7 @@ pub async fn run(
     let qh = queue.handle();
     let mut events = Events::default();
 
-    let compositor: WlCompositor = bind(&globals, &qh, 1..=4)?;
+    let compositor: WlCompositor = bind(&globals, &qh, 1..=6)?;
     let shm: WlShm = bind(&globals, &qh, 1..=1)?;
     let wm_base: XdgWmBase = bind(&globals, &qh, 1..=1)?;
     // How a held key repeats is told from the version 4 on.
@@ -932,23 +1039,11 @@ pub async fn run(
     if seat.is_none() {
         warn!("the compositor has no seat: there is no keyboard and no pointer");
     }
-    let decoration_manager: Option<ZxdgDecorationManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
     let cursor_shape_manager: Option<WpCursorShapeManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
     if cursor_shape_manager.is_none() {
         debug!("the compositor does not have the cursors by their names: the cursor is not set");
     }
-    globals.contents().with_list(|list| {
-        for global in list.iter().filter(|g| g.interface == "wl_output") {
-            // The mode has been there from the beginning.
-            let proxy = globals.registry().bind(global.name, 1, &qh, ());
-            events.outputs.push(Output {
-                proxy,
-                width: 0,
-                height: 0,
-                rotated: false,
-            });
-        }
-    });
+    events.outputs = outputs(&globals, &qh);
     // Only a passphrase can be pasted.
     if let (Some(seat), Prompt::Entry) = (&seat, prompt) {
         selection::listen(&globals, &qh, seat);
@@ -961,31 +1056,40 @@ pub async fn run(
     let surface = compositor.create_surface(&qh, ());
     let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
     let toplevel = xdg_surface.get_toplevel(&qh, ());
-    let hostname = crate::hostname();
     toplevel.set_title(crate::window_title(
         config.title,
         config.show_hostname,
-        &hostname,
+        &crate::hostname(),
     ));
     toplevel.set_app_id(opts.name);
-    if let Some(decoration_manager) = &decoration_manager {
-        // We draw no title bar ourselves.
-        decoration_manager
-            .get_toplevel_decoration(&toplevel, &qh, ())
-            .set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
-    } else {
-        debug!("the compositor does not decorate windows");
-    }
-    // The compositor answers this with the size of the window. It can do that while the dialog
-    // gets laid out.
+    decorate(&globals, &qh, &toplevel);
+    let scaling = scaling(&globals, &qh, &compositor, &surface);
+    events.buffer_scale = matches!(scaling, Scaling::Buffer);
+    // The compositor answers this with the size of the window.
     surface.commit();
-    conn.flush()?;
+    let scale = if matches!(scaling, Scaling::None) {
+        conn.flush()?;
+        SCALE_UNIT
+    } else {
+        // A compositor which knows where the window is going to be tells the scale already.
+        // The dialog is laid out for it then, and not painted again when the scale comes.
+        queue.roundtrip(&mut events)?;
+        events
+            .queue
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::Scale(scale) => Some(*scale),
+                _ => None,
+            })
+            .unwrap_or(SCALE_UNIT)
+    };
 
     if config.grab_keyboard {
         debug!("the keyboard cannot be grabbed with Wayland: the other programs do not see the keys anyway");
     }
 
-    let mut backbuffer = Backbuffer::new(compositor.version() >= 4)?;
+    let mut backbuffer = Backbuffer::new(compositor.version() >= 4, scaling, scale)?;
     let mut dialog = Dialog::new(
         config.dialog,
         &backbuffer.cr,
@@ -994,14 +1098,7 @@ pub async fn run(
         events.monitor_width(),
         opts.debug,
     )?;
-    let size = dialog.checked_window_size(&backbuffer.cr)?;
-    let (width, height) = (i32::from(size.0), i32::from(size.1));
-    // These hold from the first picture on.
-    toplevel.set_min_size(width, height);
-    if !config.resizable {
-        debug!("trying to disable resizing");
-        toplevel.set_max_size(width, height);
-    }
+    dialog.checked_window_size(&backbuffer.cr)?;
 
     debug!("dialog init");
     backbuffer.init(&mut dialog)?;
@@ -1011,9 +1108,10 @@ pub async fn run(
         qh,
         surface,
         xdg_surface,
+        toplevel,
         shm,
         backbuffer,
-        size,
+        resizable: config.resizable,
         keyboard: None,
         repeat: None,
         repeat_delay: Duration::ZERO,
@@ -1029,6 +1127,7 @@ pub async fn run(
         first_configure_received: false,
     };
     context.set_repeat_info(REPEAT_RATE, REPEAT_DELAY);
+    context.set_size_limits(&dialog);
     debug!("init took {}ms", startup_time.elapsed().as_millis());
 
     context.run_events(queue, events, dialog).await
