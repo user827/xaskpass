@@ -47,6 +47,14 @@ fn form_spacing(config: &config::Layout, text_height: f64) -> (f64, f64, f64) {
     )
 }
 
+/// How wide each of `count` buttons is when they fill a row which is `width` wide with `gap`
+/// between them, and how many pixels are left over: the buttons start at whole pixels.
+fn filling_width(count: f64, width: f64, gap: f64) -> (f64, f64) {
+    let buttons = width - gap * (count - 1.0);
+    let button_width = (buttons / count).floor();
+    (button_width, (buttons - button_width * count).floor())
+}
+
 /// Puts the buttons of the dialog in a row which is `width` wide, each of them as wide as the
 /// others. They fill the row, but in a wide dialog they would be much wider than a button is:
 /// there they have a width of their own at the end of the row. Returns the height of the row.
@@ -65,21 +73,25 @@ fn form_buttons(
     let text_height = components.text_height;
     let buttons = &mut components.buttons[..count];
     let count = buttons.iter().fold(0.0, |count, _| count + 1.0);
-    // floor so that the buttons start at whole pixels
-    let mut button_width = ((width - gap * (count - 1.0)) / count).floor();
+    let (mut button_width, mut left_over) = filling_width(count, width, gap);
+    let mut start = x;
     if button_width > (MAX_WIDTH * text_height).round() {
         let natural = buttons.iter().map(|b| b.width).fold(0.0, f64::max);
         button_width = natural.max((OWN_WIDTH * text_height).round());
+        left_over = 0.0;
+        start = x + width - count * button_width - (count - 1.0) * gap;
     }
     let mut height: f64 = 0.0;
-    // From the end, where the last one is whatever was left over.
-    let mut end = x + width;
-    for b in buttons.iter_mut().rev() {
-        b.interior_width = button_width - 2.0 * b.config.border_width;
+    for b in buttons.iter_mut() {
+        // The first ones get the pixels which were left over, so that the row starts where
+        // the label does and ends where the indicator does.
+        let wider = if left_over >= 1.0 { 1.0 } else { 0.0 };
+        left_over -= wider;
+        b.interior_width = button_width + wider - 2.0 * b.config.border_width;
         b.calc_total_extents();
-        b.x = end - b.width;
+        b.x = start;
         b.y = y;
-        end = b.x - gap;
+        start = b.x + b.width + gap;
         height = height.max(b.height);
     }
     height
@@ -457,7 +469,15 @@ pub fn message(config: &config::Layout, components: &mut Components) -> (f64, f6
 
 #[cfg(test)]
 mod tests {
-    use super::indicator_place;
+    use super::{filling_width, indicator_place};
+
+    #[test]
+    fn buttons_which_fill_leave_whole_pixels_over() {
+        assert_eq!(filling_width(2.0, 300.0, 6.0), (147.0, 0.0));
+        assert_eq!(filling_width(2.0, 301.0, 6.0), (147.0, 1.0));
+        assert_eq!(filling_width(3.0, 302.0, 6.0), (96.0, 2.0));
+        assert_eq!(filling_width(1.0, 301.0, 6.0), (301.0, 0.0));
+    }
 
     #[test]
     fn indicator_with_its_own_size_is_in_the_middle() {
