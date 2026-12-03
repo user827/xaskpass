@@ -57,18 +57,24 @@ startup and adds Wayland, the fonts of the desktop and themes. The other
 dialogs either bring a whole GUI toolkit with them or work with only one of
 Wayland and X11:
 
-Dialog | Drawn with | Wayland | X11 | Packages
-:------|:-----------|:--------|:----|-------:
-xaskpass | cairo and pango | yes | yes | 47
-[x11-ssh-askpass] | Xt | through Xwayland | yes | 22
-[wayprompt] | pixman and fcft | with the layer shell | no | 36
-[lxqt-openssh-askpass] | Qt 6 | with qt6-wayland | yes | 163
-[seahorse] | GTK 3 | yes | yes | 188
-[ksshaskpass] | Qt 6 | with qt6-wayland | yes | 208
+Dialog | Drawn with | Wayland | X11 | Packages | Starts in
+:------|:-----------|:--------|:----|-------:|-------:
+xaskpass | cairo and pango | yes | yes | 47 | 16 ms
+[x11-ssh-askpass] | Xt | through Xwayland | yes | 22 | 3 ms
+[wayprompt] | pixman and fcft | with the layer shell | no | 36 |
+[lxqt-openssh-askpass] | Qt 6 | with qt6-wayland | yes | 163 | 58 ms
+[seahorse] | GTK 3 | yes | yes | 188 | 54 ms
+[ksshaskpass] | Qt 6 | with qt6-wayland | yes | 208 | 55 ms
 
 The packages are the dialog and everything it depends on in Arch Linux in
 December 2026, counted with `pactree -su`. Seahorse is a key manager which has
 a dialog in `/usr/lib/seahorse/ssh-askpass`.
+
+The time is from the start of the program until its window is mapped with X11:
+the median of 30 starts with a headless X server on a Ryzen 5 7600. Wayprompt
+was not measured. With `font_file` set xaskpass starts in 7 ms. With a headless
+Wayland compositor the first frame of xaskpass came in 20 ms, or 12 ms with
+`font_file`, and the ones of the GTK and Qt dialogs in 80 to 120 ms.
 
 [x11-ssh-askpass]: https://archlinux.org/packages/extra/x86_64/x11-ssh-askpass/
 [wayprompt]: https://git.sr.ht/~leon_plickat/wayprompt
