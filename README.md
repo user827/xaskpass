@@ -29,6 +29,29 @@ Strings/Disco | Arc theme with the Circle indicator
 The pictures are from a Wayland compositor which draws no frame around the
 window. Elsewhere the window has the title bar and the borders of the desktop.
 
+## Other passphrase dialogs
+
+The other dialogs either bring a whole GUI toolkit with them or work with only
+one of Wayland and X11:
+
+Dialog | Drawn with | Wayland | X11 | Packages
+:------|:-----------|:--------|:----|-------:
+xaskpass | cairo and pango | yes | yes | 47
+[x11-ssh-askpass] | Xt | through Xwayland | yes | 22
+[wayprompt] | pixman and fcft | with the layer shell | no | 36
+[lxqt-openssh-askpass] | Qt 6 | with qt6-wayland | yes | 163
+[seahorse] | GTK 3 | yes | yes | 188
+[ksshaskpass] | Qt 6 | with qt6-wayland | yes | 208
+
+The packages are the dialog and everything it depends on in Arch Linux in
+December 2026, counted with `pactree -su`. Seahorse is a key manager which has
+a dialog in `/usr/lib/seahorse/ssh-askpass`.
+
+[wayprompt]: https://git.sr.ht/~leon_plickat/wayprompt
+[lxqt-openssh-askpass]: https://archlinux.org/packages/extra/x86_64/lxqt-openssh-askpass/
+[seahorse]: https://archlinux.org/packages/extra/x86_64/seahorse/
+[ksshaskpass]: https://archlinux.org/packages/extra/x86_64/ksshaskpass/
+
 ## Installation and building
 In Arch Linux the easiest way to install is to use the [aur package](https://aur.archlinux.org/packages/xaskpass).
 
