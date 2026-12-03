@@ -1396,7 +1396,7 @@ checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "xaskpass"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "anyhow",
  "bindgen",
