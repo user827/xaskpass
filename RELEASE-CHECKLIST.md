@@ -16,3 +16,5 @@ Release Checklist
 * Commit the changes and create a new signed tag with release notes.
 
 * Check the load time
+
+* Update the AUR package after the tag is pushed: set `pkgver`, put the checksum `makepkg -g` prints into `sha256sums` and run `makepkg --printsrcinfo > .SRCINFO`.
