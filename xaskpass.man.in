@@ -87,9 +87,9 @@ compositor cannot be connected to and when the setting \fIwindow_system\fR is \f
 is scaled by the X resource \fIXft.dpi\fR: 96 is no scale and 144 makes everything one and a half
 times as large. The setting \fIdialog.scale\fR is used instead of it when it is set.
 .SH "SEE ALSO"
-The repository/homepage is at https://github.com/user827/xaskpass.
+The repository/homepage is at https://github.com/routakone/xaskpass.
 .SH "BUGS"
-Found a bug? Please report it at https://github.com/user827/xaskpass/issues.
+Found a bug? Please report it at https://github.com/routakone/xaskpass/issues.
 .SH "EXIT CODES"
 \fBxaskpass\fR returns 0 after successfully reading a password or when a question was answered
 with yes, 1 if it was cancelled, answered with no or closed by the user and 2 if an error occurred.

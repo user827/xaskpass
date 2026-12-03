@@ -1,13 +1,13 @@
 [package]
 name = "xaskpass"
 description = "A lightweight passphrase dialog for Wayland and X11"
-repository = "https://github.com/user827/xaskpass"
+repository = "https://github.com/routakone/xaskpass"
 license = "Apache-2.0"
 keywords = ["askpass", "password", "wayland", "x11", "xcb"]
 categories = ["authentication", "gui"]
 version = "3.0.0"
 edition = "2021"
-authors = ["user827"]
+authors = ["routakone"]
 readme = "README.md"
 exclude = [
   "/.gitignore",

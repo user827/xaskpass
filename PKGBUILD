@@ -1,8 +1,8 @@
-# Maintainer: user827 <user827@users.noreply.github.com>
+# Maintainer: routakone <routakone@users.noreply.github.com>
 
 pkgname=xaskpass
 pkgdesc="A lightweight passphrase dialog for Wayland and X11"
-url="https://github.com/user827/xaskpass.git"
+url="https://github.com/routakone/xaskpass.git"
 # Taken from the checkout. With no pkgver() makepkg leaves this file alone
 pkgver=$(git describe | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g')
 pkgrel=1
@@ -12,7 +12,7 @@ makedepends=('git' 'cargo' 'clang' 'mold')
 depends=(libxcb pango cairo libxkbcommon libxkbcommon-x11 fontconfig glib2)
 source=("$pkgname::git+file://$PWD#commit=$(git rev-parse HEAD)?signed")
 sha256sums=(SKIP)
-validpgpkeys=(D47AF080A89B17BA083053B68DFE60B7327D52D6) # user827
+validpgpkeys=(D47AF080A89B17BA083053B68DFE60B7327D52D6) # routakone
 options=(!lto !debug)
 
 _release=dev
