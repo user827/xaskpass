@@ -2,37 +2,60 @@
 [![AUR version](https://img.shields.io/aur/version/xaskpass)](https://aur.archlinux.org/packages/xaskpass/)
 [![Crate](https://img.shields.io/crates/v/xaskpass.svg)](https://crates.io/crates/xaskpass)
 
-Xaskpass is a lightweight passphrase dialog for Wayland and X11 with extensive configuration
-options that is implemented without relying on heavy GUI libraries. It aims to
-be a successor to the similar but now old [x11-ssh-askpass] by preserving
-its fast startup time while modernizing some features such as fonts. It also tries
-to make sure the password stays in the memory for the shortest time.
-
-[x11-ssh-askpass]: https://archlinux.org/packages/extra/x86_64/x11-ssh-askpass/
+Xaskpass is a lightweight passphrase dialog for Wayland and X11. `ssh`, `sudo`
+and `git` ask for a passphrase with it when they have no terminal to ask in. It
+is drawn with cairo and pango without a GUI toolkit, so it starts fast and
+brings few packages with it.
 
 Light theme | Dark theme
 :-------:|:-------:
 ![](res/light.png) | ![](res/dark.png)
 
-The passphrase is typed into a text field by default. The other indicators
-only show that something is typed, and the theme `Arc` is the look the dialog
-had before:
+## Features
 
-Circle indicator | Classic indicator
-:-------:|:-------:
-![](res/circle.png) | ![](res/classic.png)
+* Shown with a Wayland compositor or with an X server, in the scale of the
+  desktop, a fractional one too.
+* The themes `Light` and `Dark`, and every color and shape of them can be set.
+* The passphrase is typed into a text field, where the `abc` button shows it
+  for editing. Two other indicators only show that something is typed.
+* The clipboard is pasted with a button or with Ctrl+V, and the primary
+  selection with the middle button of the mouse.
+* A warning when Caps Lock is on.
+* The questions and the notifications of `ssh`, which it tells about in
+  `SSH_ASKPASS_PROMPT`: the dialog asks only yes or no when a key added with
+  `ssh-add -c` is used, and tells when a security key waits to be touched.
+* The passphrase is kept in memory which is locked out of the swap and wiped
+  after use, and the process leaves no core dump.
 
-Strings/Disco | Arc theme with the Circle indicator
-:-------:|:-------:
-![](res/disco.png) | ![](res/arc.png)
+## Quick start
 
-The pictures are from a Wayland compositor which draws no frame around the
-window. Elsewhere the window has the title bar and the borders of the desktop.
+In Arch Linux install the [aur package](https://aur.archlinux.org/packages/xaskpass).
+Elsewhere see [Building](#building).
+
+To see the dialog, run it with a label. It prints what is typed:
+```sh
+xaskpass 'Type something:'
+```
+
+Then tell the programs to use it, for example in `~/.profile`:
+```sh
+export SSH_ASKPASS=/usr/bin/xaskpass
+export SSH_ASKPASS_REQUIRE=prefer
+export SUDO_ASKPASS=/usr/bin/xaskpass
+```
+
+* `ssh` and `ssh-add` ask in the terminal when they have one. With
+  `SSH_ASKPASS_REQUIRE=prefer` they use the dialog there too.
+* `git` asks for the username and the password of a remote with `SSH_ASKPASS`
+  when neither `GIT_ASKPASS` nor `core.askPass` is set.
+* `sudo` uses the dialog when it is run as `sudo -A`.
 
 ## Other passphrase dialogs
 
-The other dialogs either bring a whole GUI toolkit with them or work with only
-one of Wayland and X11:
+Xaskpass aims to be a successor to the old [x11-ssh-askpass]: it keeps the fast
+startup and adds Wayland, the fonts of the desktop and themes. The other
+dialogs either bring a whole GUI toolkit with them or work with only one of
+Wayland and X11:
 
 Dialog | Drawn with | Wayland | X11 | Packages
 :------|:-----------|:--------|:----|-------:
@@ -47,54 +70,37 @@ The packages are the dialog and everything it depends on in Arch Linux in
 December 2026, counted with `pactree -su`. Seahorse is a key manager which has
 a dialog in `/usr/lib/seahorse/ssh-askpass`.
 
+[x11-ssh-askpass]: https://archlinux.org/packages/extra/x86_64/x11-ssh-askpass/
 [wayprompt]: https://git.sr.ht/~leon_plickat/wayprompt
 [lxqt-openssh-askpass]: https://archlinux.org/packages/extra/x86_64/lxqt-openssh-askpass/
 [seahorse]: https://archlinux.org/packages/extra/x86_64/seahorse/
 [ksshaskpass]: https://archlinux.org/packages/extra/x86_64/ksshaskpass/
 
-## Installation and building
-In Arch Linux the easiest way to install is to use the [aur package](https://aur.archlinux.org/packages/xaskpass).
+## Indicators and themes
 
-If the C libraries are already installed, cargo install can be used to install
-in ~/.cargo/bin/xaskpass:
-```sh
-cargo install xaskpass
+The indicators `Circle` and `Classic` do not tell how long the passphrase is.
+The text field can show strings of its own instead of dots, like the dancers of
+`Disco`. The theme `Arc` is the look the dialog had before it had themes:
+
+Circle indicator | Classic indicator
+:-------:|:-------:
+![](res/circle.png) | ![](res/classic.png)
+
+Strings/Disco | Arc theme with the Circle indicator
+:-------:|:-------:
+![](res/disco.png) | ![](res/arc.png)
+
+They are chosen in the configuration file:
+```toml
+[dialog]
+theme = 'Arc'
+
+[dialog.indicator]
+type = 'Circle'
 ```
 
-To build from the repository, use:
-```sh
-cargo build --release --locked
-```
-
-Make sure `rustc` is updated and you have the following C libraries installed:
-
-* libxcb
-* libxkbcommon
-* libxkbcommon-x11
-* clang
-* cairo
-* pango
-
-For example in Arch Linux you can run:
-```sh
-pacman -S libxkbcommon libxkbcommon-x11 libxcb pango cairo clang
-```
-
-The dialog is built for both Wayland and X11. Wayland needs no library of its
-own. To build for only one of them, name it as the only feature. Without `x11`
-libxcb and libxkbcommon-x11 are not needed:
-```sh
-cargo build --release --locked --no-default-features --features wayland
-```
-
-## Setup
-To make `ssh` or `sudo` use `xaskpass` set
-`SSH_ASKPASS=/path/to/xaskpass` or `SUDO_ASKPASS` (and use `sudo -A`) respectively.
-
-The hint `ssh` gives in `SSH_ASKPASS_PROMPT` is followed: with `confirm` the
-dialog only asks yes or no, for example when a key added with `ssh-add -c` is
-used, and with `none` it only shows a notification, for example when a security
-key waits to be touched.
+The pictures are from a Wayland compositor which draws no frame around the
+window. Elsewhere the window has the title bar and the borders of the desktop.
 
 ## Wayland and X11
 
@@ -148,6 +154,40 @@ font_file = '/path/to/fonts/TTF/DejaVuSansMono.ttf'
 
 See `xaskpass --help` and the comments in [the default configuration
 file](xaskpass.default.toml).
+
+## Building
+
+If the C libraries are already installed, cargo install can be used to install
+in ~/.cargo/bin/xaskpass:
+```sh
+cargo install xaskpass
+```
+
+To build from the repository, use:
+```sh
+cargo build --release --locked
+```
+
+Make sure `rustc` is updated and you have `clang` and the following C libraries
+installed:
+
+* libxcb
+* libxkbcommon
+* libxkbcommon-x11
+* cairo
+* pango
+
+For example in Arch Linux you can run:
+```sh
+pacman -S libxkbcommon libxkbcommon-x11 libxcb pango cairo clang
+```
+
+The dialog is built for both Wayland and X11. Wayland needs no library of its
+own. To build for only one of them, name it as the only feature. Without `x11`
+libxcb and libxkbcommon-x11 are not needed:
+```sh
+cargo build --release --locked --no-default-features --features wayland
+```
 
 ## Development
 
